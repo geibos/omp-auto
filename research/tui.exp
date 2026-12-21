@@ -1,0 +1,52 @@
+# Only drive the PTY created in the temporary workspace by tui.ts.
+if {[pwd] ne $env(OMP_AUTO_WORK) || $env(OMP_AUTO_MODE) ne "observe"} { error "Missing TUI workspace" }
+set timeout 10
+set stty_init {rows 50 columns 150}
+spawn -noecho omp --approval-mode always-ask --no-session --offline \
+    --no-extensions --extension [lindex $argv 0] --no-skills --no-rules \
+    --no-context-files --no-lsp --no-title --model localprobe/fixture \
+    --thinking off {Run the local synthetic probe.}
+match_max 65536
+set child [exp_pid]
+proc stop_child {} {
+    global child
+    catch {exec /bin/kill -KILL $child}
+    catch {close}
+    catch {wait}
+}
+trap {stop_child; exit 1} SIGTERM
+
+proc see {text} {
+    expect {
+        -exact $text { return }
+        timeout { error "TUI timeout waiting for: $text" }
+        eof { error "OMP exited before: $text" }
+    }
+}
+
+if {[catch {
+expect {
+    -re {host-request:call_probe_0:([^\r\n]+)[\r\n]} { set approvalId $expect_out(1,string) }
+    timeout { error "TUI timeout waiting for the approval request" }
+    eof { error "OMP exited before requesting approval" }
+}
+see {Allow tool: bash}
+see [lindex $argv 1]
+see Approve
+see Deny
+if {[file exists denied.txt]} { error "Bash ran before the decision" }
+send -- "\033"
+see "host-result:call_probe_0:${approvalId}:local:false"
+see done
+send -- "\004"
+expect {
+    eof {}
+    timeout { error "OMP did not exit" }
+}
+} reason]} {
+    stop_child
+    error $reason
+}
+trap SIG_IGN SIGTERM
+set status [wait]
+if {[llength $status] != 4 || [lrange $status 2 3] ne {0 0}} { error "OMP failed: $status" }
