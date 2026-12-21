@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -10,12 +10,15 @@ import type { RpcCommand } from '@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types';
 import { createWorkspace, removeWorkspace, reply } from './fixture.ts';
 
 const original = 'printf original > original.txt';
-const revised = 'printf restricted > restricted.txt';
+const redirected = 'printf restricted > restricted.txt';
 const pattern = 'printf restricted *';
 
 for (const { order, approval } of [['observe', 'rewrite'], ['rewrite', 'observe']]
-  .flatMap(order => ['deny', 'prompt'].map(approval => ({ order, approval })))) {
+  .flatMap(order => ['deny', 'prompt', 'allow', 'redirect'].map(approval => ({ order, approval })))) {
   test(`OMP RPC: tool_call ${order.join(' then ')} retains native ${approval}`, { timeout: 40000 }, async t => {
+    const simple = approval === 'allow';
+    const prompts = approval === 'prompt' || approval === 'redirect';
+    const revised = simple ? 'touch restricted.txt' : redirected;
     let requests = 0;
     let failure: unknown;
     const server = createServer(async (req, res) => {
@@ -33,9 +36,13 @@ for (const { order, approval } of [['observe', 'rewrite'], ['rewrite', 'observe'
           assert.ok(Array.isArray(messages));
           const result = messages.findLast(m => m.role === 'tool');
           assert.equal(result?.tool_call_id, 'call_probe_0');
-          const expected = approval === 'deny' ? `Blocked by bash pattern: ${pattern}` : 'Tool call denied by user';
-          assert.ok(JSON.stringify(result.content).includes(expected),
-            `unexpected tool result: ${JSON.stringify(result.content).slice(0, 250)}`);
+          if (simple) {
+            assert.equal(readFileSync(join(cwd, 'restricted.txt'), 'utf8'), '');
+          } else {
+            const expected = approval === 'deny' ? `Blocked by bash pattern: ${pattern}` : 'Tool call denied by user';
+            assert.ok(JSON.stringify(result.content).includes(expected),
+              `unexpected tool result: ${JSON.stringify(result.content).slice(0, 250)}`);
+          }
         }
         reply(res, index, index === 0 ? original : undefined);
       } catch (error) {
@@ -51,14 +58,14 @@ for (const { order, approval } of [['observe', 'rewrite'], ['rewrite', 'observe'
     const { root, cwd, agent, env } = createWorkspace(address.port);
     t.after(() => removeWorkspace(root));
     writeFileSync(join(agent, 'config.yml'), JSON.stringify({ bash: { patterns: [
-      { match: pattern, approval },
+      simple || approval === 'redirect' ? { match: revised, approval: 'allow' } : { match: pattern, approval },
     ] } }));
     const child = spawn('omp', ['--mode', 'rpc', '--approval-mode', 'always-ask',
       '--no-session', '--offline', '--no-pty', '--no-extensions',
       ...order.flatMap(name => ['--extension', join(import.meta.dirname, `order-${name}.ts`)]),
       '--no-skills', '--no-rules', '--no-context-files', '--no-lsp', '--no-title',
       '--model', 'localprobe/fixture', '--thinking', 'off'], {
-      cwd, env, timeout: 30000, killSignal: 'SIGKILL', signal: t.signal,
+      cwd, env: { ...env, OMP_AUTO_SIMPLE: simple ? '1' : '0' }, timeout: 30000, killSignal: 'SIGKILL', signal: t.signal,
     });
     const { promise: exited, resolve } = Promise.withResolvers<void>();
     child.once('close', () => resolve());
@@ -99,7 +106,7 @@ for (const { order, approval } of [['observe', 'rewrite'], ['rewrite', 'observe'
           effective.push(frame.args);
         }
         if (frame.type === 'extension_ui_request' && (frame.approval || frame.method === 'select')) {
-          assert.equal(approval, 'prompt');
+          assert.ok(prompts, `unexpected dialog for ${approval}`);
           assert.equal(++dialogs, 1);
           assert.equal(frame.toolCallId, 'call_probe_0');
           assert.equal(frame.approval, true);
@@ -123,13 +130,17 @@ for (const { order, approval } of [['observe', 'rewrite'], ['rewrite', 'observe'
     assert.equal(child.exitCode, 0, JSON.stringify({ events, signal: child.signalCode }));
     assert.ok(started && completed);
     assert.equal(requests, 2);
-    const calls = events.filter(line => !line.startsWith('order-loaded:'));
+    const starts = events.filter(line => line.startsWith('order-start:'));
+    assert.deepEqual(starts, [`order-start:call_probe_0:${revised}`]);
+    const calls = events.filter(line => !line.startsWith('order-loaded:') && !line.startsWith('order-start:'));
     const expected = order.map(name => `order-${name}:call_probe_0:${original}`);
-    if (approval === 'prompt') expected.push('order-approval:call_probe_0:revised');
-    assert.equal(dialogs, Number(approval === 'prompt'));
+    if (prompts) expected.push('order-approval:call_probe_0:revised');
+    assert.equal(dialogs, Number(prompts));
     assert.deepEqual(calls, expected);
     assert.deepEqual(effective, [{ command: revised }]);
-    for (const name of ['original.txt', 'restricted.txt']) assert.equal(existsSync(join(cwd, name)), false, name);
-    t.diagnostic(`${calls.join(' -> ')}; tool_execution_start: ${revised}; ${dialogs} dialogs, no writes`);
+    assert.equal(existsSync(join(cwd, 'original.txt')), false);
+    const written = existsSync(join(cwd, 'restricted.txt'));
+    assert.equal(written, simple);
+    t.diagnostic(`${calls.join(' -> ')}; ${starts[0]}; ${dialogs} dialogs, revised file: ${written}`);
   });
 }

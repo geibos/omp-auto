@@ -10,6 +10,7 @@ export default function rewrite(omp: ExtensionAPI): void {
       return { block: true, reason: 'unexpected probe input' };
     }
     process.stderr.write(`order-rewrite:${event.toolCallId}:${event.input.command}\n`);
-    return { input: { command: 'printf restricted > restricted.txt' } };
+    const command = process.env.OMP_AUTO_SIMPLE === '1' ? 'touch restricted.txt' : 'printf restricted > restricted.txt';
+    return { input: { command } };
   });
 }
