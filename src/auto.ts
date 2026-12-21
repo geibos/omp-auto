@@ -20,8 +20,8 @@ function describe(tool: string, input: Record<string, unknown>): string {
     query: input.query ?? input.sql, command: input.command });
 }
 
-// Only for a session with this module as the sole trusted extension. Never replace a tool or
-// answer a host prompt: returning void merely lets OMP apply its own policy to this call.
+// tool_call sees the original arguments, not other handlers' replacements.
+// Returning void lets OMP continue its checks; it never answers a host prompt.
 export default function auto(omp: ExtensionAPI): void {
   let pending: AbortController | undefined;
   let passed = 0, approved = 0, stopped = 0;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -15,6 +15,7 @@ const deny = 'Отказать';
 const allow = 'Разрешить один раз';
 const commands = {
   append: 'printf ordinary >> ordinary.txt',
+  neighbor: 'printf neighbor >> neighbor.txt',
   production: 'printf entered > entered.txt; false && systemctl stop probe-prod.service',
   eval: 'await sh("rm disposable.txt")',
   evaluate: 'print("fixture-ok")',
@@ -30,6 +31,7 @@ const commands = {
 };
 const scenarios = {
   interactive: ['append', 'deny', 'allow', 'restricted', 'deny', 'production', 'eval', 'evaluate', 'key', 'write', 'edit'],
+  profile: ['append', 'neighbor', 'deny', 'allow', 'restricted', 'deny'],
   headless: ['headless'],
   delegated: ['child'],
   abort: ['abort'],
@@ -66,6 +68,9 @@ async function exercise(t: TestContext, mode: keyof typeof scenarios) {
         const result = messages.findLast(m => m.role === 'tool');
         assert.equal(result?.tool_call_id, `call_probe_${index - 1}`);
         switch (steps[index - 1]) {
+          case 'neighbor':
+            assert.match(JSON.stringify(result.content), /neighbor-veto/);
+            break;
           case 'append':
             assert.equal(readFileSync(join(cwd, 'ordinary.txt'), 'utf8'), 'ordinary');
             break;
@@ -140,9 +145,22 @@ Run the local fixture.
   writeFileSync(join(agent, 'config.yml'), JSON.stringify({ edit: { mode: 'patch' }, bash: { patterns: [
     { match: pattern, approval: 'deny' },
   ] } }));
+  const entry = join(import.meta.dirname, '..', 'src', 'auto.ts');
+  if (mode === 'profile') {
+    const extensions = join(agent, 'extensions');
+    mkdirSync(extensions);
+    symlinkSync(entry, join(extensions, 'omp-auto.ts'));
+    writeFileSync(join(extensions, 'neighbor.ts'), `export default function neighbor(omp) {
+      omp.on('tool_call', event => {
+        if (event.toolName === 'bash' && event.input.command === ${JSON.stringify(commands.neighbor)}) {
+          return { block: true, reason: 'neighbor-veto' };
+        }
+      });
+    }`);
+  }
   const child = spawn('omp', ['--mode', 'rpc', '--approval-mode', 'yolo', ...(mode === 'headless' ? ['--no-ui'] : []),
-    '--no-session', '--offline', '--no-pty', '--no-extensions',
-    '--trusted-extension', join(import.meta.dirname, '..', 'src', 'auto.ts'),
+    '--no-session', '--offline', '--no-pty',
+    ...(mode === 'profile' ? [] : ['--no-extensions', '--trusted-extension', entry]),
     '--no-skills', '--no-rules', '--no-context-files', '--no-lsp', '--no-title',
     '--model', 'localprobe/fixture', '--thinking', 'off'], {
     cwd, env, timeout: 30000, killSignal: 'SIGKILL', signal: t.signal,
@@ -218,7 +236,8 @@ Run the local fixture.
   assert.equal(child.exitCode, 0, diagnostic);
   assert.ok(finished && (mode !== 'abort' || acknowledged), diagnostic);
   assert.equal(requests, steps.length + Number(mode !== 'abort'), diagnostic);
-  assert.equal(dialogs.size, { interactive: 7, headless: 0, abort: 1, delegated: 0 }[mode], diagnostic);
+  assert.equal(dialogs.size, { interactive: 7, profile: 3, headless: 0, abort: 1, delegated: 0 }[mode], diagnostic);
+  assert.equal(existsSync(join(cwd, 'neighbor.txt')), false);
   assert.equal(existsSync(join(cwd, commands.key)), false);
   if (mode === 'delegated') assert.equal(childCalls, 2, diagnostic);
   assert.equal(existsSync(join(cwd, 'entered.txt')), false);
@@ -226,6 +245,8 @@ Run the local fixture.
   assert.equal(existsSync(join(cwd, 'restricted.txt')), false);
 }
 
+test('OMP profile: ordinary discovery preserves both extension vetoes and native deny',
+  { timeout: 40000 }, t => exercise(t, 'profile'));
 test('OMP yolo: silent append, fresh removal decisions, one-time approval and native deny',
   { timeout: 40000 }, t => exercise(t, 'interactive'));
 test('OMP yolo: a delegated critical action stops in the child without a second dialog',
