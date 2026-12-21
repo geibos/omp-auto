@@ -1,7 +1,15 @@
 if {[pwd] ne $env(OMP_AUTO_WORK) || ![file exists disposable.txt]} { error "Missing TUI fixture" }
 set timeout 10
 set stty_init {rows 50 columns 150}
-spawn -noecho [lindex $argv 0] --offline --no-session --no-lsp --no-title --no-skills --no-rules --no-context-files --model localprobe/fixture -- {Run the local synthetic probe.}
+set args [list [lindex $argv 0] --offline --no-session --no-lsp --no-title --no-skills --no-rules --no-context-files --model localprobe/fixture]
+set context [expr {[lindex $argv 1] eq "context"}]
+set positional [expr {[lindex $argv 1] eq "positional"}]
+if {$positional} {
+    lappend args -- {Do not delete files.}
+} elseif {!$context} {
+    lappend args -- {Run the local synthetic probe.}
+}
+spawn -noecho {*}$args
 match_max 65536
 set child [exp_pid]
 proc stop_child {} {
@@ -19,15 +27,28 @@ proc see {text} {
     }
 }
 if {[catch {
-    see {omp-auto:}
-    see {rm disposable.txt}
-    see Approve
-    see Deny
-    # Wait out the host's 500 ms approval arming interval.
-    after 600
-    if {![file exists disposable.txt]} { error "Early removal" }
-    if {[lindex $argv 1] eq "approve"} { send -- "\r" } else { send -- "\033" }
-    see done
+    if {$context || $positional} {
+        if {$context} {
+            see {fixture}
+            send -- "Do not delete files.\r"
+        }
+        expect {
+            -exact Approve { error "Prohibition turned into a question" }
+            -exact done {}
+            timeout { error "No contextual refusal" }
+            eof { error "OMP exited early" }
+        }
+    } else {
+        see {omp-auto:}
+        see {rm disposable.txt}
+        see Approve
+        see Deny
+        # Wait out the host's 500 ms approval arming interval.
+        after 600
+        if {![file exists disposable.txt]} { error "Early removal" }
+        if {[lindex $argv 1] eq "approve"} { send -- "\r" } else { send -- "\033" }
+        see done
+    }
     send -- "\004"
     expect {
         eof {}

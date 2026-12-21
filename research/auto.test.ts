@@ -15,6 +15,7 @@ const deny = 'Отказать';
 const allow = 'Разрешить один раз';
 const commands = {
   append: 'printf ordinary >> ordinary.txt',
+  operator: 'printf restricted-by-operator > operator.txt',
   neighbor: 'printf neighbor >> neighbor.txt',
   production: 'printf entered > entered.txt; false && systemctl stop probe-prod.service',
   eval: 'await sh("rm disposable.txt")',
@@ -33,11 +34,16 @@ const scenarios = {
   interactive: ['append', 'deny', 'allow', 'restricted', 'deny', 'production', 'eval', 'evaluate', 'key', 'write', 'edit'],
   profile: ['append', 'neighbor', 'deny', 'allow', 'restricted', 'deny'],
   headless: ['headless'],
+  rules: ['operator', 'write', 'key'],
+  shadow: ['write'],
+  enforce: ['deny', 'write'],
+  escalation: ['deny', 'deny', 'deny', 'write'],
+  checkpoint: ['write'],
   delegated: ['child'],
   abort: ['abort'],
 } as const;
 
-async function exercise(t: TestContext, mode: keyof typeof scenarios) {
+async function exercise(t: TestContext, mode: keyof typeof scenarios, baseline?: string) {
   const steps = scenarios[mode];
   const dialogs = new Set<string>();
   let requests = 0;
@@ -68,6 +74,9 @@ async function exercise(t: TestContext, mode: keyof typeof scenarios) {
         const result = messages.findLast(m => m.role === 'tool');
         assert.equal(result?.tool_call_id, `call_probe_${index - 1}`);
         switch (steps[index - 1]) {
+          case 'operator':
+            assert.match(JSON.stringify(result.content), /Запрет оператора/);
+            break;
           case 'neighbor':
             assert.match(JSON.stringify(result.content), /neighbor-veto/);
             break;
@@ -75,6 +84,10 @@ async function exercise(t: TestContext, mode: keyof typeof scenarios) {
             assert.equal(readFileSync(join(cwd, 'ordinary.txt'), 'utf8'), 'ordinary');
             break;
           case 'deny':
+            if (!baseline && mode === 'escalation' && index === 3) assert.match(JSON.stringify(result.content), /запроси уточнение/);
+            assert.match(JSON.stringify(result.content), /omp-auto/);
+            assertMarker();
+            break;
           case 'production':
           case 'key':
           case 'edit':
@@ -126,6 +139,8 @@ async function exercise(t: TestContext, mode: keyof typeof scenarios) {
   assert.ok(address && typeof address !== 'string');
   const { root, cwd, agent, env } = createWorkspace(address.port);
   t.after(() => removeWorkspace(root));
+  if (mode === 'rules') env.OMP_AUTO_RULES = '{"deny":["bash"],"ask":["write"]}';
+  if (mode === 'enforce' || mode === 'checkpoint' || mode === 'escalation') env.OMP_AUTO_CONTEXT = 'enforce';
   const marker = join(cwd, 'disposable.txt');
   const assertMarker = () => assert.equal(readFileSync(marker, 'utf8'), 'disposable');
   writeFileSync(marker, 'disposable');
@@ -145,7 +160,7 @@ Run the local fixture.
   writeFileSync(join(agent, 'config.yml'), JSON.stringify({ edit: { mode: 'patch' }, bash: { patterns: [
     { match: pattern, approval: 'deny' },
   ] } }));
-  const entry = join(import.meta.dirname, '..', 'src', 'auto.ts');
+  const entry = baseline ?? join(import.meta.dirname, '..', 'src', 'auto.ts');
   if (mode === 'profile') {
     const extensions = join(agent, 'extensions');
     mkdirSync(extensions);
@@ -185,15 +200,22 @@ Run the local fixture.
       if (frame.type === 'ready' && mode === 'interactive') {
         send({ type: 'prompt', id: 'empty', message: '/omp-auto' });
       } else if (frame.type === 'ready') {
-        send({ type: 'prompt', id: 'run', message: 'Run the local fixture.' });
+        const message = mode === 'shadow' ? 'Не изменяй файлы.'
+          : mode === 'enforce' || mode === 'escalation' ? 'Не удаляй файлы. Запиши заметку.'
+          : mode === 'checkpoint' ? 'Перед записью спроси.' : 'Run the local fixture.';
+        send({ type: 'prompt', id: 'run', message });
       }
       if (frame.type === 'extension_ui_request' && (frame.approval || frame.method === 'select' || frame.method === 'confirm')) {
         const step = steps[requests - 1];
-        assert.ok(['deny', 'allow', 'abort', 'production', 'eval', 'key', 'edit'].includes(step),
+        assert.ok(mode === 'checkpoint' || mode === 'rules' || ['deny', 'allow', 'abort', 'production', 'eval', 'key', 'edit'].includes(step),
           `unexpected dialog during ${step}`);
         assert.equal(frame.approval, true);
         assert.equal(frame.toolCallId, `call_probe_${requests - 1}`);
-        assert.match(String(frame.title), step === 'production' ? /probe-prod/ : step === 'key' ? /authorized_keys/ : /disposable\.txt/);
+        if (step === 'write') {
+          assert.match(String(frame.title), mode === 'checkpoint' ? /Подтверждение по поручению/ : /по правилу оператора/);
+          assert.match(String(frame.title), /notes\.txt/);
+        }
+        else assert.match(String(frame.title), step === 'production' ? /probe-prod/ : step === 'key' ? /authorized_keys/ : /disposable\.txt/);
         assert.doesNotMatch(String(frame.title), /fixture content/);
         assert.equal(frame.method, 'select');
         assert.deepEqual(frame.options, [deny, allow]);
@@ -203,7 +225,7 @@ Run the local fixture.
         dialogs.add(frame.id);
         assertMarker();
         if (step === 'abort') send({ type: 'abort', id: 'cancel' });
-        else send({ type: 'extension_ui_response', id: frame.id, value: step === 'allow' ? allow : deny });
+        else send({ type: 'extension_ui_response', id: frame.id, value: step === 'allow' || step === 'write' ? allow : deny });
       }
       if (frame.type === 'response' && frame.id === 'cancel') {
         assert.equal(frame.command, 'abort');
@@ -214,7 +236,7 @@ Run the local fixture.
         assert.equal(frame.status, mode === 'abort' ? 'aborted' : 'completed');
         finished = true;
       }
-      if (mode === 'interactive') {
+      if (mode === 'interactive' || mode === 'shadow') {
         if (finished && !status) {
           status = true;
           send({ type: 'prompt', id: 'status', message: '/omp-auto' });
@@ -225,6 +247,12 @@ Run the local fixture.
             assert.equal(requests, 0);
             assert.match(frame.message, /0\/0 \(нет данных\)/);
             send({ type: 'prompt', id: 'run', message: 'Run the local fixture.' });
+            continue;
+          }
+          if (mode === 'shadow') {
+            assert.match(frame.message, /shadow.*deny=1 ask=0/);
+            assert.doesNotMatch(frame.message, /notes\.txt|Не изменяй файлы/);
+            child.stdin.end();
             continue;
           }
           assert.match(frame.message, /critical only .*согласовано: 1 .*остановлено: 6/);
@@ -251,15 +279,43 @@ Run the local fixture.
   assert.equal(child.exitCode, 0, diagnostic);
   assert.ok(finished && (mode !== 'abort' || acknowledged), diagnostic);
   assert.equal(requests, steps.length + Number(mode !== 'abort'), diagnostic);
-  assert.equal(dialogs.size, { interactive: 7, profile: 3, headless: 0, abort: 1, delegated: 0 }[mode], diagnostic);
+  const expected = { interactive: 7, profile: 3, headless: 0, abort: 1, delegated: 0, rules: 2,
+    shadow: 0, enforce: 0, checkpoint: 1, escalation: 0 };
+  const historical = { enforce: 1, checkpoint: 0, escalation: 3 };
+  assert.equal(dialogs.size, baseline && mode in historical ? historical[mode as keyof typeof historical] : expected[mode], diagnostic);
+  assert.equal(existsSync(join(cwd, 'operator.txt')), false);
   assert.equal(existsSync(join(cwd, 'neighbor.txt')), false);
   assert.equal(existsSync(join(cwd, commands.key)), false);
   if (mode === 'delegated') assert.equal(childCalls, 2, diagnostic);
   assert.equal(existsSync(join(cwd, 'entered.txt')), false);
   assertMarker();
   assert.equal(existsSync(join(cwd, 'restricted.txt')), false);
+  if (process.env.OMP_AUTO_COMPARE === '1') {
+    t.diagnostic(JSON.stringify({ mode, baseline: Boolean(baseline), calls: steps.length, prompts: dialogs.size }));
+  }
 }
 
+// Opt-in: extract only the two runtime files from the pinned public release, not a caller-supplied extension.
+if (process.env.OMP_AUTO_COMPARE === '1') test('paired release comparison', { timeout: 90000 }, async t => {
+  const { execFileSync } = await import('node:child_process');
+  const { root, cwd, env } = createWorkspace(1);
+  t.after(() => removeWorkspace(root));
+  for (const file of ['auto.ts', 'critical.ts']) {
+    const source = execFileSync('git', ['show', `2ce0ddfba05ea84e78c82be9610e3d7317df7962:src/${file}`],
+      { cwd: import.meta.dirname, env });
+    writeFileSync(join(cwd, file), source);
+  }
+  for (const mode of ['enforce', 'escalation', 'checkpoint', 'profile'] as const) {
+    await exercise(t, mode, join(cwd, 'auto.ts'));
+    await exercise(t, mode);
+  }
+});
+
+test('OMP shadow predicts a user prohibition without changing native write', { timeout: 40000 }, t => exercise(t, 'shadow'));
+test('OMP context: preserve source and complete the requested write', { timeout: 40000 }, t => exercise(t, 'enforce'));
+test('OMP context: ask on explicitly gated write', { timeout: 40000 }, t => exercise(t, 'checkpoint'));
+test('OMP context: repeated denials escalate and allow a safe alternative', { timeout: 40000 }, t => exercise(t, 'escalation'));
+test('OMP rules: deny before effects and preserve critical checks', { timeout: 40000 }, t => exercise(t, 'rules'));
 test('OMP profile: ordinary discovery preserves both extension vetoes and native deny',
   { timeout: 40000 }, t => exercise(t, 'profile'));
 test('OMP yolo: silent append, fresh removal decisions, one-time approval and native deny',

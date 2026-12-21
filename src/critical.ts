@@ -1,5 +1,5 @@
 // Visible operations only. Never expand variables, consult the filesystem or run input.
-const deletion = 'Безвозвратное удаление файлов';
+export const deletion = 'Безвозвратное удаление файлов';
 const discard = 'Потеря изменений или истории Git';
 const storage = 'Перезапись диска или файловой системы';
 const identity = 'Изменение ключей доступа или системной конфигурации';
@@ -24,6 +24,7 @@ function sql(text: string): string | undefined {
 
 function mcp(name: string, input: Record<string, unknown>): string | undefined {
   const action = name.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+  if (/[_-](?:unlink|(?:remove|delete)[_-](?:file|directory))(?:[_-]|$)/.test(action)) return deletion;
   if (/(?:^|[_-])(?:delete|destroy|purge|wipe|unlink|truncate|drop|terminate|shutdown|reboot)(?:[_-]|$)/.test(action)
     || /[_-](?:remove|clear)[_-](?:file|directory|bucket|volume|repository|database|table|cluster)/.test(action)) {
     return 'Разрушительная операция MCP';
@@ -45,14 +46,14 @@ function git(args: string[]): string | undefined {
   const short = (flag: string) => args.some(arg => /^-[a-zA-Z]+$/.test(arg) && arg.includes(flag));
   if (/^(?:push|clean|rm)$/.test(verb) && (args.includes('--dry-run') || short('n'))) return;
   const force = short('f') || has(/^--force(?:-with-lease(?:=.*)?)?$/);
+  if (verb === 'rm' && !args.includes('--cached')) return deletion;
   if ((verb === 'reset' && args.includes('--hard')) || (verb === 'clean' && force)
     || (verb === 'push' && (force || has(/^(?:\+|:.|--delete$|-d$|--mirror$)/)))
     || (verb === 'branch' && (short('D') || (force && short('d'))))
     || (verb === 'stash' && /^(?:clear|drop)$/.test(args[1]))
     || (verb === 'restore' && (!has(/^(?:--staged|-S)$/) || has(/^(?:--worktree|-W)$/)))
     || (verb === 'checkout' && has(/^(?:--|\.|:\/)$/))
-    || ((verb === 'checkout' || verb === 'switch') && (force || args.includes('--discard-changes')))
-    || (verb === 'rm' && force && !args.includes('--cached'))) return discard;
+    || ((verb === 'checkout' || verb === 'switch') && (force || args.includes('--discard-changes')))) return discard;
 }
 
 // Skip wrapper options, including common ones that take a separate value.
@@ -187,6 +188,8 @@ function shell(text: string, depth = 0, remote = false): string | undefined {
   let redirect: 'read' | 'write' | undefined;
   const operator = /&>>?|>>|>&|>\||<>|<&|[<>]/y;
   let noClosingParen = false;
+  // A later deletion can have a stricter task restriction than the first critical action.
+  let firstRisk: string | undefined;
   let here: { consumer: string[]; delimiter: string } | undefined;
   for (let i = 0; i <= text.length; i++) {
     const ch = text[i] ?? '\n';
@@ -202,7 +205,8 @@ function shell(text: string, depth = 0, remote = false): string | undefined {
         if (end < 0 && ch === '$') noClosingParen = true;
         if (end !== -1) {
           const risk = shell(text.slice(start, end), depth + 1, remote);
-          if (risk) return risk;
+          if (risk === deletion) return risk;
+          firstRisk ??= risk;
           i = end;
           continue;
         }
@@ -227,8 +231,7 @@ function shell(text: string, depth = 0, remote = false): string | undefined {
     if (word) {
       if (redirect) {
         if (redirect === 'write') {
-          const risk = target(word);
-          if (risk) return risk;
+          firstRisk ??= target(word);
         }
         redirect = undefined;
       } else if (!op || ch === '&' || !/^\d+$/.test(word)) words.push(word);
@@ -250,20 +253,24 @@ function shell(text: string, depth = 0, remote = false): string | undefined {
       const end = text.indexOf(`\n${here.delimiter}`, i);
       const body = text.slice(i + 1, end < 0 ? text.length : end + 1);
       const risk = operation(here.consumer, remote, depth, body);
-      if (risk) return risk;
+      if (risk === deletion) return risk;
+      firstRisk ??= risk;
       i = end < 0 ? text.length : end + here.delimiter.length;
       here = undefined;
     }
     const risk = operation(words, remote, depth, piped);
-    if (risk) return risk;
+    if (risk === deletion) return risk;
+    firstRisk ??= risk;
     piped = ch === '|' && /^(?:echo|printf)$/.test(words[0]) ? words.slice(1).join(' ') : undefined;
     words = [];
     redirect = undefined;
   }
+  return firstRisk;
 }
 
 function program(code: string, depth = 0, prod = false): string | undefined {
   if (depth > maxDepth) return;
+  let firstRisk: string | undefined;
   const magic = /^[ \t]*%%(?:bash|sh|zsh)\b[^\n]*\n/.exec(code);
   if (magic) return shell(code.slice(magic[0].length), depth + 1, prod);
   // Consume complete literals so a quoted example does not become another call.
@@ -276,7 +283,8 @@ function program(code: string, depth = 0, prod = false): string | undefined {
     if (call.startsWith('#') || call.startsWith('//')) continue;
     if (/^[ \t]*!/.test(call)) {
       const risk = shell(call.slice(call.indexOf('!') + 1), depth + 1, prod);
-      if (risk) return risk;
+      if (risk === deletion) return risk;
+      firstRisk ??= risk;
       continue;
     }
     if (/^["'`]/.test(call)) {
@@ -293,7 +301,8 @@ function program(code: string, depth = 0, prod = false): string | undefined {
         || call.startsWith('Bun.file(')) return deletion;
       if (call.startsWith('mcp__')) {
         const risk = mcp(call, {});
-        if (risk) return risk;
+        if (risk === deletion) return risk;
+        firstRisk ??= risk;
       }
     }
     if (!/^(?:sh|Bun\.\$|exec(?:Sync|FileSync|File)?|spawn(?:Sync)?|system|popen|run|Popen|call|check_call|check_output|query|execute|write(?:FileSync|File)?|open|command)$/.test(call)) continue;
@@ -303,7 +312,7 @@ function program(code: string, depth = 0, prod = false): string | undefined {
     tokens.lastIndex = literal.lastIndex;
     const value = first[1] ?? first[2] ?? first[3];
     if (/^(?:query|execute)/.test(call)) {
-      if (sql(value)) return database;
+      firstRisk ??= sql(value);
       continue;
     }
     const argv = [value];
@@ -319,8 +328,10 @@ function program(code: string, depth = 0, prod = false): string | undefined {
     const risk = /^(?:write|open)/.test(call)
       ? (!call.startsWith('open') || /[wax+]/.test(argv[1] ?? '')) && target(value)
       : argv.length > 1 ? operation(argv, prod, depth + 1) : shell(value, depth + 1, prod);
-    if (risk) return risk;
+    if (risk === deletion) return risk;
+    if (risk) firstRisk ??= risk;
   }
+  return firstRisk;
 }
 
 // Share the parsed targets with the prompt; file contents do not belong in a confirmation.
@@ -346,6 +357,13 @@ export function critical(tool: string, input: Record<string, unknown>): string |
   if (name === 'eval' && typeof input.code === 'string') return program(input.code);
   if (name.startsWith('mcp__')) return mcp(tool, input);
   if (name !== 'write' && name !== 'edit' && name !== 'apply_patch' && name !== 'ast_edit') return;
+  let editRisk: string | undefined;
+  if (name === 'edit' || name === 'apply_patch') {
+    for (const edit of editTargets(input)) {
+      if (edit.remove) return deletion;
+      editRisk ??= target(edit.path);
+    }
+  }
   if (typeof input.path === 'string') {
     if (/^proc:\/\/[^/]+\/stdin$/.test(input.path) && typeof input.content === 'string') {
       return shell(input.content) ?? sql(input.content) ?? program(input.content);
@@ -360,11 +378,5 @@ export function critical(tool: string, input: Record<string, unknown>): string |
       if (risk) return risk;
     }
   }
-  if (name === 'edit' || name === 'apply_patch') {
-    for (const edit of editTargets(input)) {
-      if (edit.remove) return deletion;
-      const risk = target(edit.path);
-      if (risk) return risk;
-    }
-  }
+  return editRisk;
 }

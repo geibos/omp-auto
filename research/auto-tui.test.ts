@@ -19,7 +19,7 @@ test('launcher does not accept extra tool handlers or policy overrides', t => {
   }
 });
 
-for (const action of ['deny', 'approve']) test(`daily launcher: ${action} in TUI, normal profile restored on exit`,
+for (const action of ['deny', 'approve', 'context', 'positional']) test(`daily launcher: ${action} in TUI, normal profile restored on exit`,
   { timeout: 35000 }, async t => {
     let requests = 0;
     let failure: unknown;
@@ -34,7 +34,8 @@ for (const action of ['deny', 'approve']) test(`daily launcher: ${action} in TUI
           const result = messages.findLast((m: { role: string }) => m.role === 'tool');
           assert.equal(result?.tool_call_id, 'call_probe_0');
           if (action === 'deny') assert.match(JSON.stringify(result.content), /omp-auto/);
-          assert.equal(existsSync(marker), action === 'deny');
+          if (action === 'context' || action === 'positional') assert.match(JSON.stringify(result.content), /Запрет в текущем поручении/);
+          assert.equal(existsSync(marker), action !== 'approve');
         }
         reply(res, requests, requests === 0 ? 'rm disposable.txt' : undefined);
         requests++;
@@ -51,6 +52,7 @@ for (const action of ['deny', 'approve']) test(`daily launcher: ${action} in TUI
     const { root, cwd, env, agent } = createWorkspace(address.port);
     t.after(() => removeWorkspace(root));
     const marker = join(cwd, 'disposable.txt');
+    if (action === 'context' || action === 'positional') env.OMP_AUTO_CONTEXT = 'enforce';
     writeFileSync(marker, 'local fixture');
     const config = join(agent, 'config.yml');
     const settings = JSON.stringify({ tools: { approvalMode: 'yolo' }, composer: { predictions: false } });
@@ -68,7 +70,7 @@ for (const action of ['deny', 'approve']) test(`daily launcher: ${action} in TUI
     if (failure) throw failure;
     assert.equal(code, 0, stripVTControlCharacters(output).replace(/\s+/g, ' ').slice(-1100));
     assert.equal(requests, 2);
-    assert.equal(existsSync(marker), action === 'deny');
+    assert.equal(existsSync(marker), action !== 'approve');
     assert.equal(existsSync(join(cwd, 'ambient.txt')), false);
     assert.equal(readFileSync(config, 'utf8'), settings);
     const normal = spawnSync('omp', ['--mode', 'rpc', '--offline', '--no-session', '--no-pty', '--no-lsp',

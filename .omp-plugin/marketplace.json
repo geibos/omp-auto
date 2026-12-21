@@ -3,7 +3,7 @@
   "owner": { "name": "Evgeniy Kramsakov" },
   "plugins": [{
     "name": "omp-auto",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "description": "Local, one-time confirmations for destructive operations in Oh My Pi.",
     "source": "./",
     "license": "MIT"

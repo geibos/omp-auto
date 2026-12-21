@@ -2,7 +2,13 @@
 
 Local, one-time confirmations for destructive operations in [Oh My Pi](https://github.com/can1357/oh-my-pi). No extra model calls. Tested with OMP 19.7.1 on macOS arm64.
 
-## Install from the OMP marketplace
+## Install
+
+```sh
+omp plugin install omp-auto
+```
+
+Or use the OMP marketplace instead:
 
 ```sh
 omp plugin marketplace add geibos/omp-auto
@@ -19,6 +25,27 @@ omp plugin uninstall omp-auto@geibos
 ```
 
 Restart after changing plugins. If replacing another approval extension, verify your replacement before disabling the old one. Restore the previous protection before uninstalling, especially with `yolo`.
+
+For npm installs, use `omp plugin upgrade omp-auto` or `omp plugin uninstall omp-auto` instead of the marketplace commands above.
+
+## Local rules and task context
+
+```sh
+OMP_AUTO_RULES='{"deny":["mcp__docs_publish"],"ask":["write"]}' omp
+OMP_AUTO_CONTEXT=enforce omp
+```
+
+Rules match exact tool names, not shell commands. They apply independently of task context. Deny wins over ask, and neither can relax OMP. Unknown tools never match. Invalid JSON, invalid rule shapes or an invalid context mode block tool calls in this instance. Correct the settings and start a fresh session.
+
+`OMP_AUTO_CONTEXT=shadow` (default) counts predictions only; critical checks and explicit operator rules remain active. `enforce` (`critical + context`) also applies these **standalone sentences** in the current main-agent request:
+
+| Instruction | Extra restriction |
+| --- | --- |
+| `Do not delete files.` | Block recognized file deletion, including in compound Bash or Eval calls. |
+| `Do not write files.` or `Do not modify files.` or `Read only.` | Also block direct `write`, `edit`, `apply_patch` and `ast_edit`. |
+| `Ask before writing.` | Ask on those direct file tools. |
+
+These phrases are **not** a general read-only mode. They do not prevent shell redirections, arbitrary API calls or writes hidden in code. Quoted examples on separate lines may also match. Only a matched, delivered interactive/RPC prompt or a single final CLI prompt argument updates the restrictions. They are not inherited by child agents, recovered from history or transferred across session resets. Transformed or multi-part prompts may not match. Restate constraints after switching sessions. The extension keeps short-lived input fingerprints, not prompt text. After three consecutive or twenty total policy refusals it asks the agent to stop retrying and consult the operator. It never grants a fallback permission.
 
 ## Reading `/omp-auto`
 
