@@ -183,7 +183,9 @@ function operation(words: string[], remote: boolean, depth: number, piped?: stri
 // grep patterns, commit messages and examples. Each nested script has a depth cap.
 function shell(text: string, depth = 0, remote = false): string | undefined {
   if (!text || depth > maxDepth) return;
-  let words: string[] = [], word = '', quote = '', redirect = false, piped: string | undefined;
+  let words: string[] = [], word = '', quote = '', piped: string | undefined;
+  let redirect: 'read' | 'write' | undefined;
+  const operator = /&>>?|>>|>&|>\||<>|<&|[<>]/y;
   let noClosingParen = false;
   let here: { consumer: string[]; delimiter: string } | undefined;
   for (let i = 0; i <= text.length; i++) {
@@ -216,17 +218,27 @@ function shell(text: string, depth = 0, remote = false): string | undefined {
         i = newline < 0 ? text.length - 1 : newline - 1;
         continue;
       }
-      if (!/[\s;&|()>]/.test(ch)) { word += ch; continue; }
+      // Keep heredoc delimiters intact and let process substitutions open a nested command.
+      if (ch === '<' && (text[i + 1] === '<' || text[i - 1] === '<')) { word += ch; continue; }
+      if (!/[\s;&|()<>]/.test(ch)) { word += ch; continue; }
     }
+    operator.lastIndex = i;
+    const op = (ch === '<' || ch === '>' || ch === '&') && text[i + 1] !== '(' ? operator.exec(text)?.[0] : undefined;
     if (word) {
       if (redirect) {
-        const risk = target(word);
-        if (risk) return risk;
-        redirect = false;
-      } else words.push(word);
+        if (redirect === 'write') {
+          const risk = target(word);
+          if (risk) return risk;
+        }
+        redirect = undefined;
+      } else if (!op || ch === '&' || !/^\d+$/.test(word)) words.push(word);
       word = '';
     }
-    if (ch === '>') redirect = true;
+    if (op) {
+      redirect = op === '<' || op === '<&' ? 'read' : 'write';
+      i += op.length - 1;
+      continue;
+    }
     if (!/[\n;&|()]/.test(ch)) continue;
     // The consumer can precede a pipeline; its input starts after the whole command line.
     const index = words.findIndex(w => /^<<[^<]/.test(w) || w === '<<');
@@ -246,7 +258,7 @@ function shell(text: string, depth = 0, remote = false): string | undefined {
     if (risk) return risk;
     piped = ch === '|' && /^(?:echo|printf)$/.test(words[0]) ? words.slice(1).join(' ') : undefined;
     words = [];
-    redirect = false;
+    redirect = undefined;
   }
 }
 

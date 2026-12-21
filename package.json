@@ -5,9 +5,22 @@
   "author": "Evgeniy Kramsakov",
   "license": "MIT",
   "repository": "github:geibos/omp-auto",
-  "keywords": ["omp", "oh-my-pi", "omp-plugin", "omp-extension", "approval"],
-  "files": ["src/auto.ts", "src/critical.ts"],
-  "omp": { "extensions": ["./src/auto.ts"] },
+  "keywords": [
+    "omp",
+    "oh-my-pi",
+    "omp-plugin",
+    "omp-extension",
+    "approval"
+  ],
+  "files": [
+    "src/auto.ts",
+    "src/critical.ts"
+  ],
+  "omp": {
+    "extensions": [
+      "./src/auto.ts"
+    ]
+  },
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -21,6 +34,7 @@
     "@oh-my-pi/pi-ai": "19.7.1",
     "@oh-my-pi/pi-coding-agent": "19.7.1",
     "@types/node": "24",
+    "fast-check": "5.0.1",
     "typescript": "5.9.3"
   }
 }

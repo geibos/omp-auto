@@ -18,7 +18,7 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
-      - run: node --test research/critical.test.ts
+      - run: node --test research/critical.test.ts research/compound.test.ts
       - run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
