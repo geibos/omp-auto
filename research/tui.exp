@@ -37,7 +37,28 @@ see Deny
 if {[file exists denied.txt]} { error "Bash ran before the decision" }
 send -- "\033"
 see "host-result:call_probe_0:${approvalId}:local:false"
-see done
+expect {
+    -re {host-request:call_probe_1:([^\r\n]+)[\r\n]} { set secondId $expect_out(1,string) }
+    timeout { error "Missing second approval request" }
+    eof { error "OMP exited before second decision" }
+}
+if {$secondId eq $approvalId} { error "Reused approval identity" }
+see {Allow tool: bash}
+see [lindex $argv 2]
+see Approve
+see Deny
+# OMP 19.7.1 ignores approval keys for the first 500 ms (APPROVE_ARM_MS).
+after 600
+if {[file exists approved.txt]} { error "Bash ran before approval" }
+send -- "\r"
+see "host-result:call_probe_1:${secondId}:local:true"
+expect {
+    -exact "host-request:" { error "Unexpected additional approval" }
+    -exact "Allow tool: bash" { error "Unexpected additional dialog" }
+    -exact "done" {}
+    timeout { error "Missing final answer" }
+    eof { error "OMP exited before final answer" }
+}
 send -- "\004"
 expect {
     eof {}
