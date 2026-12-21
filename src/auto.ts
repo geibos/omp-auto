@@ -25,10 +25,15 @@ function describe(tool: string, input: Record<string, unknown>): string {
 export default function auto(omp: ExtensionAPI): void {
   let pending: AbortController | undefined;
   let passed = 0, approved = 0, stopped = 0;
+  const tools = new Map<string, { calls: number; prompts: number }>();
+  const reasons = new Map<string, number>();
+  let silentStops = 0;
   const reset = () => {
     pending?.abort();
     pending = undefined;
-    passed = approved = stopped = 0;
+    passed = approved = stopped = silentStops = 0;
+    tools.clear();
+    reasons.clear();
   };
   const status = (ctx: ExtensionContext) => {
     if (ctx.hasUI && ctx.agent.kind === 'main') ctx.ui.setStatus('omp-auto', 'omp-auto · critical only');
@@ -44,14 +49,37 @@ export default function auto(omp: ExtensionAPI): void {
   omp.registerCommand('omp-auto', {
     description: 'Показать режим и статистику локальной проверки',
     handler: async (_, ctx) => {
-      ctx.ui.notify(`omp-auto: critical only · без вопроса: ${passed} · согласовано: ${approved} · остановлено: ${stopped}` +
-        '\nЭто решения расширения, не результаты исполнения. Штатная политика OMP действует отдельно.', 'info');
+      let calls = 0, prompts = 0;
+      const lines: string[] = [];
+      for (const [name, counts] of tools) {
+        calls += counts.calls;
+        prompts += counts.prompts;
+        lines.push(`${name}: ${counts.prompts}/${counts.calls}`);
+      }
+      const rate = calls ? `${(100 * prompts / calls).toFixed(1)}%` : 'нет данных';
+      if (reasons.size) lines.push('Причины запросов:');
+      for (const [reason, count] of reasons) lines.push(`${reason}: ${count}`);
+      ctx.ui.notify([
+        `omp-auto: critical only · без вопроса: ${passed} · согласовано: ${approved} · остановлено: ${stopped}`,
+        `Запросы расширения: ${prompts}/${calls} (${rate})`,
+        `Без диалога остановлено: ${silentStops}`,
+        ...lines,
+        'Это решения расширения, не результаты исполнения. Штатная политика OMP действует отдельно.',
+      ].join('\n'), 'info');
     },
   });
   omp.on('tool_call', async (event, ctx) => {
     const { toolName, toolCallId, parentToolCallId } = event;
     const input = event.input as Readonly<Record<string, unknown>>;
     const reason = critical(toolName, input);
+    const name = toolName.startsWith('mcp__') ? 'mcp'
+      : /^(bash|eval|write|edit|ast_edit|apply_patch|read|task)$/.test(toolName) ? toolName : 'other';
+    let counts = tools.get(name);
+    if (!counts) {
+      counts = { calls: 0, prompts: 0 };
+      tools.set(name, counts);
+    }
+    counts.calls++;
     if (!reason) {
       passed++;
       return;
@@ -60,8 +88,12 @@ export default function auto(omp: ExtensionAPI): void {
       stopped++;
       return { block: true, reason: `omp-auto: ${reason}. ${why}. Не повторяй действие обходным путём.` };
     };
-    if (!ctx.hasUI || ctx.agent.kind !== 'main') return block('Требуется подтверждение в основной сессии');
+    if (!ctx.hasUI || ctx.agent.kind !== 'main') {
+      silentStops++;
+      return block('Требуется подтверждение в основной сессии');
+    }
     if (pending) {
+      silentStops++;
       ctx.ui.notify(`omp-auto: ${reason}. Вызов остановлен: уже ожидается другое решение.`, 'warning');
       return block('Уже ожидается другое решение');
     }
@@ -73,6 +105,8 @@ export default function auto(omp: ExtensionAPI): void {
       const details = describe(toolName, input);
       const full = `${title}\n${display(cwd)}\n${details}`;
       const options = { signal: controller.signal, approval: true, toolCallId, parentToolCallId };
+      counts.prompts++;
+      reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
       const consent = ctx.ui.approve
         ? await ctx.ui.approve({ full, compact: `${title}\n${details}` }, options) === 'once'
         : await ctx.ui.select(full, ['Отказать', once], options) === once;

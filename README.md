@@ -20,6 +20,10 @@ omp plugin uninstall omp-auto@geibos
 
 Restart after changing plugins. If replacing another approval extension, verify your replacement before disabling the old one. Restore the previous protection before uninstalling, especially with `yolo`.
 
+## Reading `/omp-auto`
+
+The report counts prompts requested by this extension divided by calls it checked, overall and per tool group. Each retry counts separately. Reasons count prompts, not approvals. Blocks without a dialog are listed separately. An empty session has no rate. These in-memory counters exclude other instances, native prompts and tool results. They do not measure missed risks. No arguments or MCP server names appear in the report.
+
 ## What triggers a question?
 
 Examples include `rm`, `git reset --hard`, `DROP TABLE`, `terraform destroy`, scaling a deployment to zero, and writing SSH keys. Ordinary reads, builds and edits normally add no prompt. The check runs on visible tool arguments, including Bash, Eval and selected file and MCP operations. A refusal blocks the whole call. A retry needs fresh consent. Recognized critical calls without UI or in a subagent are blocked.

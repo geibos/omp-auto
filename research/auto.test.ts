@@ -182,7 +182,11 @@ Run the local fixture.
       if (frame.type === 'extension_error' || frame.success === false || frame.status === 'error' || frame.level === 'error') {
         throw failure ?? new Error(`OMP failure: ${line.slice(0, 400)}`);
       }
-      if (frame.type === 'ready') send({ type: 'prompt', id: 'run', message: 'Run the local fixture.' });
+      if (frame.type === 'ready' && mode === 'interactive') {
+        send({ type: 'prompt', id: 'empty', message: '/omp-auto' });
+      } else if (frame.type === 'ready') {
+        send({ type: 'prompt', id: 'run', message: 'Run the local fixture.' });
+      }
       if (frame.type === 'extension_ui_request' && (frame.approval || frame.method === 'select' || frame.method === 'confirm')) {
         const step = steps[requests - 1];
         assert.ok(['deny', 'allow', 'abort', 'production', 'eval', 'key', 'edit'].includes(step),
@@ -217,8 +221,19 @@ Run the local fixture.
         }
         if (frame.type === 'extension_ui_request' && frame.method === 'notify' &&
             typeof frame.message === 'string' && frame.message.startsWith('omp-auto:')) {
-          assert.ok(status);
+          if (!status) {
+            assert.equal(requests, 0);
+            assert.match(frame.message, /0\/0 \(нет данных\)/);
+            send({ type: 'prompt', id: 'run', message: 'Run the local fixture.' });
+            continue;
+          }
           assert.match(frame.message, /critical only .*согласовано: 1 .*остановлено: 6/);
+          // The denominator is calls checked by this handler, not steps requested by the provider.
+          assert.ok(frame.message.includes(`Запросы расширения: ${dialogs.size}/10 (70.0%)`), frame.message);
+          assert.match(frame.message, /bash: 4\/5/);
+          assert.match(frame.message, /eval: 1\/2/);
+          assert.match(frame.message, /Безвозвратное удаление файлов: 5/);
+          assert.match(frame.message, /Без диалога остановлено: 0/);
           assert.doesNotMatch(frame.message, /disposable|authorized_keys|probe-prod/);
           child.stdin.end();
         }
