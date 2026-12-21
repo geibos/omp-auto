@@ -1,0 +1,48 @@
+name: Check and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: node --test research/critical.test.ts
+      - run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import pkg from './package.json' with { type: 'json' };
+          import catalog from './.omp-plugin/marketplace.json' with { type: 'json' };
+          assert.equal(pkg.version, catalog.plugins[0].version);
+          if (process.env.GITHUB_REF_TYPE === 'tag') assert.equal(process.env.GITHUB_REF_NAME, `v${pkg.version}`);
+          JS
+          npm pack --ignore-scripts
+          tar tzf omp-auto-*.tgz | sort | diff - <(printf '%s\n' package/{LICENSE,README.md,package.json,src/auto.ts,src/critical.ts})
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: omp-auto-*.tgz
+  release:
+    needs: check
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+      - run: gh release create "$GITHUB_REF_NAME" omp-auto-*.tgz --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

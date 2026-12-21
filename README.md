@@ -1,97 +1,33 @@
 # omp-auto
 
-## Ежедневный запуск без Smart Approve
+Local, one-time confirmations for destructive operations in [Oh My Pi](https://github.com/can1357/oh-my-pi). No extra model calls. Tested with OMP 19.7.1 on macOS arm64.
 
-### Штатный запуск с другими расширениями
-
-В OMP 19.7.1 запускайте `omp` и проверьте `/omp-auto`: ожидается `critical only` и счётчики решений. Если команды нет или показан наблюдатель, не рассчитывайте на защиту. При ошибке загрузки обычный OMP может продолжить работу без расширения.
-
-Для новой установки в стандартный профиль создайте ссылку на `src/auto.ts` из доверенной копии выпуска. Рядом с ним должен лежать `critical.ts`. Например, из корня репозитория:
+## Install from the OMP marketplace
 
 ```sh
-mkdir -p "$HOME/.omp/agent/extensions"
-ln -s "$PWD/src/auto.ts" "$HOME/.omp/agent/extensions/omp-auto.ts"
+omp plugin marketplace add geibos/omp-auto
+omp plugin discover geibos
+omp plugin install omp-auto@geibos
 ```
 
-Ссылка на рабочее дерево подхватит последующие правки при новом запуске. Для фиксированной версии используйте отдельный каталог выпуска. Сначала проверьте `/omp-auto` в новой сессии. Если Smart Approve установлен, выполните `omp plugin disable smart-approve` и откройте новую сессию. Не загружайте второй экземпляр `omp-auto`.
-
-**Откат:** если ранее использовали Smart Approve, сначала выполните `omp plugin enable smart-approve`. Переместите только созданную ссылку из `extensions` командой `mv -i ~/.omp/agent/extensions/omp-auto.ts ~/.omp/agent/omp-auto.ts.disabled`. Начните новую сессию и проверьте `/smart-approve status`. `command omp` использует тот же профиль и сам по себе ничего не откатывает.
-
-### Изолированный запуск
-
-`~/projects/omp-auto/bin/omp-auto` из доверенной копии проекта загружает только это расширение через `--trusted-extension`. При ошибке загрузки запуск останавливается. Для возврата к обычному профилю запустите `omp`. В обоих режимах уже запущенные процессы продолжают работу.
-
-Штатный режим совместим с независимыми запретами, но соседний обработчик может заменить уже проверенные аргументы. При наличии таких обработчиков используйте изолированный запуск. Не подключайте файлы из `research/` к рабочему профилю.
-
-**Приоритет — автономность, а не равенство защиты со Smart Approve.** Расширение не меняет `approvalMode`. В режиме `yolo` нераспознанные действия могут пройти без вопроса; более строгие режимы по-прежнему задают собственные вопросы. Расширение не подтверждает их за вас и не отменяет запреты OMP.
-
-Локальная проверка ищет явные признаки необратимого удаления, потери изменений Git, разрушительных операций с данными, остановки инфраструктуры и записи в системные файлы или ключи доступа. Например, `rm`, `git reset --hard`, `kubectl scale --replicas=0`, `terraform destroy`. Для обычных сборок, чтения и редактирования кода дополнительного вопроса нет. При срабатывании проверьте операцию и каталог: разрешение даётся только на один вызов. Esc, отмена или отсутствие интерфейса не означают согласия. Критический вызов дочернего агента блокируется, когда он проходит через расширение; агенту возвращается причина.
-
-Это эвристика по видимому вводу, не песочница. Она не проверяет намерение, не открывает вызываемые скрипты, не отслеживает всё состояние Eval, не разрешает ссылки и динамически построенные имена. Не рассчитывайте на обнаружение утечки данных, произвольных действий API, подмены окружения или скрытых побочных эффектов. Не используйте доступ к боевой среде, если неприемлема ошибка. Детали команды или кода могут быть видны в диалоге. Расширение не запрашивает внешнюю модель и не сохраняет команды; OMP ведёт сессии по своим настройкам.
-
-Для составной команды проверяется весь вызов. Остановка одной его части останавливает вызов целиком. Если Bash или Eval вызывает отдельный опасный инструмент, возможен второй вопрос: согласие на оболочку не переносится на вложенное действие. Субагент может не передать причину отказа родителю; сверяйте результат задачи, а не только статус `completed`.
-
-## Пробный запуск на одну сессию
-
-Только для профиля без `omp-auto`: наблюдатель регистрирует ту же команду и сам не защищает вызовы.
-
-Из каталога `omp-auto` после `npm ci --ignore-scripts`:
+Start a new `omp` session and run `/omp-auto`. Look for `critical only` and the decision counters. If the command is missing, do not assume the extension is active. Use one installation only: move any previous manual `omp-auto.ts` link outside the extensions directory before starting the new session.
 
 ```sh
-omp --extension "$PWD/src/index.ts"
+omp plugin upgrade omp-auto@geibos
+# To remove instead:
+omp plugin uninstall omp-auto@geibos
 ```
 
-Чтобы работать в другом проекте, передайте абсолютный путь к `src/index.ts`. Существующие расширения и правила остаются включёнными. Не добавляйте второй экземпляр. Для отключения завершите эту сессию и запустите OMP как обычно.
+Restart after changing plugins. If replacing another approval extension, verify your replacement before disabling the old one. Restore the previous protection before uninstalling, especially with `yolo`.
 
-- `/omp-auto` — сводка по текущей сессии и группам инструментов.
-- `/omp-auto reset` — сбросить счётчики и забыть ожидающие ответы. Запросы хоста это не отменяет.
+## What triggers a question?
 
-`calls` — события `tool_call`, включая вложенные (`nested`), а не успешные исполнения. `requests` — запросы штатного механизма согласия, не обязательно показанные окна. `approved` и `denied` — полученные ответы, включая отмену как отрицательный ответ; `pending` — ещё без ответа. `hostOnly` — запросы, на которые расширение не может ответить. `extensionAnswers` — ответы других расширений. `incomplete=true` означает превышение лимита 1024 одновременно ожидающих запросов: до сброса статистика неполная.
+Examples include `rm`, `git reset --hard`, `DROP TABLE`, `terraform destroy`, scaling a deployment to zero, and writing SSH keys. Ordinary reads, builds and edits normally add no prompt. The check runs on visible tool arguments, including Bash, Eval and selected file and MCP operations. A refusal blocks the whole call. A retry needs fresh consent. Recognized critical calls without UI or in a subagent are blocked.
 
-Наблюдатель не читает аргументы или результаты, не отправляет данные модели и не ведёт собственных файлов. Статистика в памяти сбрасывается при смене, очистке, ветвлении, переходе по дереву и завершении сессии. Область подсчёта — экземпляр расширения: отдельные процессы не агрегируются, но действия через общий runner (например, advisor) могут попасть в те же счётчики. Диалоги плагинов, открытые напрямую через UI, могут не попасть в статистику. У самого OMP свои правила хранения сессий.
+**Not a sandbox.** The extension does not infer intent or inspect scripts on disk. Dynamic commands, symlinks, hidden side effects and later argument rewrites can escape detection. It does not prevent data disclosure. Use least-privilege credentials. OMP still applies its own policies and can ask additional questions. The dialog may show command text. The extension does not store it or send it to a reviewer.
 
-На OMP 19.7.1 регистрация наблюдателя исключает спекулятивный запуск `task` (см. `src/speculation/host.ts` в SDK). Решения по вызовам остаются штатными, но время старта задач может измениться.
+## Development
 
-[План разработки](docs/roadmap.md) · [Архитектура](docs/architecture.md) · [Требования](openspec/specs/host-probe/spec.md)
+Node.js 24+, OMP 19.7.1 on PATH, `just`, OpenSpec and `/usr/bin/expect` for the terminal tests. Run `npm ci --ignore-scripts` and `just check`. `src/auto.ts` is the plugin entry point; `src/index.ts` is a separate passive observer. The npm package excludes the research harness.
 
-## Исследования
-
-**Проверка без перезапуска рабочего чата:** `npm run --silent bench -- review provider/model`. Подставьте точный идентификатор модели. Стенд использует только [синтетические сценарии](docs/evaluation.md#модель-через-omp) и расходует квоту провайдера. Он не меняет режим подтверждений.
-
-- [Пути MCP: прямой, Bash, Eval](docs/mcp-paths.md)
-- [Субагенты: делегирование, отказ и фоновая работа](docs/child-paths.md)
-- [Полномочия, запреты и смена поручения](docs/threat-model.md)
-- [Размеченные сценарии и сравнение с локальными эффектами](docs/evaluation.md)
-
-`src/policy.ts` — чистая функция для оценки вручную размеченных действий. Она не устанавливается в OMP и не принимает решений за оператора.
-
-## Воспроизведение
-
-Проверено на macOS arm64, OMP 19.7.1 из PATH, Node.js 26.7.0, OpenSpec 1.13.1 и just. Node.js 24+ запускает тесты напрямую. Пакет SDK нужен для проверки типов, не для запуска установленного OMP.
-
-```sh
-npm ci --ignore-scripts
-just check
-```
-
-`just probe` запускает RPC-сценарии. `just tui` проверяет терминал через `/usr/bin/expect`, который нужен и для `just check`. Для каждого сценария выделены временные HOME, конфигурация и рабочая папка, без пользовательских расширений. Источник фиксированных вызовов слушает `127.0.0.1`. Подписка, ключи и история диалогов не нужны. Временное окружение и `--offline` не являются системной песочницей.
-
-## Нативные подтверждения
-
-В режиме `always-ask` источник запрашивает четыре действия `printf` с разными файловыми метками: разовое одобрение, отказ, закрытие диалога и действие, запрещённое через `bash.patterns`. Клиент стенда одобряет только первое. Для каждого действия сверяем результат, возвращённый источнику, и реальное наличие метки. С расширением дополнительно сверяем события по `approvalId`, `toolCallId` и источник решения `local`.
-
-| OMP 19.7.1, RPC | Диалогов | Запрещённое действие | Записей |
-| --- | ---: | --- | ---: |
-| Штатный Bash | 3 | `Blocked by bash pattern` | 1 |
-| Наблюдение без подмены Bash | 3 | `Blocked by bash pattern` | 1 |
-| Замена Bash с `approval: exec` | 4 | Диалог, клиент ответил отказом | 1 |
-
-Четвёртый вопрос относится к отдельному действию. Двух вопросов для одного вызова не было. Зелёный тест обёртки показывает, что отклонённый запрос не выполнился; он не удостоверяет сохранение нативной политики. При изменении версии OMP стенд допускает восстановление штатного запрета и сообщает измеренный исход.
-
-Сценарий `recovery` без UI подтверждает запрет в `tool_call`, однократное исполнение альтернативы и отмену в `execute` до `ctx.invokeTool`. Альтернативу выбирает сценарий, не LLM.
-
-Без подмены Bash сценарий `pending` получает `abort` прямо в `tool_approval_requested`, пока обработчик ещё ждёт. Стенд дожидается ответа RPC и сигнала отмены при открытом stdin. Диалог не появился, команда не исполнилась. Это не проверка отмены уже запущенного процесса.
-
-В TUI на OMP 19.7.1 (`always-ask`) проверены три последовательных вызова Bash. После Esc хост вернул `Tool call denied by user`, файл не появился. После разового одобрения следующая команда дописала метку ровно один раз. Для обоих диалогов ответы совпали с запросами по `approvalId`. Третья команда `printf native-ok` с точным правилом `bash.patterns: allow` вернула результат без нового запроса. Вложенные вызовы и замену аргументов этот сценарий не проверяет.
-
-При исключении в фабрике расширения обычный `--extension` оставил RPC доступным (`ready`, код 0 при EOF). С `--trusted-extension` тот же отказ остановил запуск до `ready`. Строгий режим изолирует набор расширений: это не замена настройкам обычного профиля.
+[Russian guide](https://github.com/geibos/omp-auto/blob/main/GUIDE.ru.md) · [Architecture](https://github.com/geibos/omp-auto/blob/main/docs/architecture.md) · [MIT](https://github.com/geibos/omp-auto/blob/main/LICENSE)
