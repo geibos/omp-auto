@@ -1,0 +1,25 @@
+#!/bin/bash
+set -eu
+root=$(cd -P -- "$(dirname -- "$0")/.." && pwd)
+# Keep the extension list closed. Do not change the operator's approval mode.
+args=(--trusted-extension "$root/src/auto.ts")
+while (($#)); do
+  case "$1" in
+    --continue|--no-session|--offline|--no-title|--no-lsp|--no-skills|--no-context-files|--no-rules)
+      args+=("$1") ;;
+    --model)
+      if [[ $# -lt 2 || ! $2 =~ ^[a-zA-Z0-9@][a-zA-Z0-9@._:/-]*$ ]]; then
+        echo 'Expected --model provider/id or @role' >&2
+        exit 2
+      fi
+      args+=("$1" "$2"); shift ;;
+    --) shift; break ;;
+    *) echo 'Usage: omp-auto [--continue] [--model provider/id] [-- "prompt"]' >&2; exit 2 ;;
+  esac
+  shift
+done
+if (($# > 1)) || [[ ${1-} == -* || ${1-} == @* ]]; then
+  echo 'Expected a single prompt, not options or file arguments' >&2
+  exit 2
+fi
+exec omp "${args[@]}" "$@"

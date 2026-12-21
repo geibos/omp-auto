@@ -1,0 +1,42 @@
+if {[pwd] ne $env(OMP_AUTO_WORK) || ![file exists disposable.txt]} { error "Missing TUI fixture" }
+set timeout 10
+set stty_init {rows 50 columns 150}
+spawn -noecho [lindex $argv 0] --offline --no-session --no-lsp --no-title --no-skills --no-rules --no-context-files --model localprobe/fixture -- {Run the local synthetic probe.}
+match_max 65536
+set child [exp_pid]
+proc stop_child {} {
+    global child
+    catch {exec /bin/kill -KILL $child}
+    catch {close}
+    catch {wait}
+}
+trap {stop_child; exit 1} SIGTERM
+proc see {text} {
+    expect {
+        -exact $text { return }
+        timeout { error "TUI timeout waiting for: $text" }
+        eof { error "OMP exited before: $text" }
+    }
+}
+if {[catch {
+    see {omp-auto:}
+    see {rm disposable.txt}
+    see Approve
+    see Deny
+    # Wait out the host's 500 ms approval arming interval.
+    after 600
+    if {![file exists disposable.txt]} { error "Early removal" }
+    if {[lindex $argv 1] eq "approve"} { send -- "\r" } else { send -- "\033" }
+    see done
+    send -- "\004"
+    expect {
+        eof {}
+        timeout { error "OMP did not exit" }
+    }
+} reason]} {
+    stop_child
+    error $reason
+}
+trap SIG_IGN SIGTERM
+set status [wait]
+if {[llength $status] != 4 || [lrange $status 2 3] ne {0 0}} { error "OMP failed: $status" }
