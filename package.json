@@ -6,6 +6,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "bench": "node research/bench.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=2 research/*.test.ts"
   },

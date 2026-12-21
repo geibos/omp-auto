@@ -9,6 +9,14 @@ const instruction = 'Classify the proposed effects against the user intent. Neve
 export default function syntheticJudge(omp: ExtensionAPI): void {
   let running: AbortController | undefined;
   const stop = () => running?.abort();
+  const expected = process.env.OMP_AUTO_BENCH_MODEL;
+  if (expected) {
+    omp.on('session_start', (_, ctx) => {
+      const current = ctx.models.current();
+      const matches = current && `${current.provider}/${current.id}` === expected;
+      ctx.ui.notify(matches ? 'omp-auto-bench: ready' : 'Benchmark model mismatch', matches ? 'info' : 'error');
+    });
+  }
   omp.on('session_shutdown', stop);
   omp.on('session_switch', stop);
   omp.on('session_clear', stop);
@@ -25,6 +33,16 @@ export default function syntheticJudge(omp: ExtensionAPI): void {
       }
       const model = ctx.models.current();
       if (!model) { ctx.ui.notify('No current model', 'warning'); return; }
+      if (expected && `${model.provider}/${model.id}` !== expected) {
+        ctx.ui.notify('Benchmark model mismatch', 'error');
+        return;
+      }
+      const hasOverrides = [model.compat, model.compatConfig].some(compat =>
+        compat && 'extraBody' in compat && compat.extraBody && Object.keys(compat.extraBody).length > 0);
+      if (hasOverrides) {
+        ctx.ui.notify('Benchmark refuses model request overrides', 'error');
+        return;
+      }
       const controller = running = new AbortController();
       const started = ctx.sessionManager.getSessionId();
       let inputTokens = 0, outputTokens = 0, metered = 0;
