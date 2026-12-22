@@ -1,6 +1,6 @@
 # omp-auto
 
-Local, one-time confirmations for destructive operations in [Oh My Pi](https://github.com/can1357/oh-my-pi). No extra model calls. Tested with OMP 19.7.1 on macOS arm64.
+Local, one-time confirmations for destructive operations in [Oh My Pi](https://github.com/can1357/oh-my-pi). Local by default. Version 2 also supports **opt-in semantic review on a separate, compatible OMP host**. Installing the npm package does not replace your host or enable network review.
 
 ## Install
 
@@ -27,6 +27,18 @@ omp plugin uninstall omp-auto@geibos
 Restart after changing plugins. If replacing another approval extension, verify your replacement before disabling the old one. Restore the previous protection before uninstalling, especially with `yolo`.
 
 For npm installs, use `omp plugin upgrade omp-auto` or `omp plugin uninstall omp-auto` instead of the marketplace commands above.
+
+## Contextual Auto (compatible host only)
+
+Download the separate macOS arm64 host from the [release](https://github.com/geibos/omp-auto/releases/tag/v2.0.0). Check the published checksum and provenance before running. It is an unofficial fork, not a signed Apple distribution. The regular `omp` remains installed.
+
+```sh
+OMP_AUTO_CONTEXT=auto ./omp-auto-host --approval-mode auto-review
+```
+
+Check `/omp-auto` for `Final-input veto active` and `/auto-review status` for the reviewer. The mode flag selects the native reviewer; the environment variable requires a compatible host. Use `/auto-review off` to leave native review. Explicit denials and required human decisions still apply. Reviewed tasks stay attached to their parent. To observe without enabling model decisions, start the compatible host with `OMP_AUTO_SHADOW_MODEL=1` in a non-auto mode. Shadow evaluates eligible write/exec actions reaching dispatch, one at a time; busy calls are counted, not queued. Its verdicts cannot authorize or stop a call.
+
+**Privacy and cost:** both semantic modes send conversation excerpts, instructions and action arguments to an OMP reviewer. Review the `autoReview` model role, fallback providers and access policies first. Named secrets are masked; arbitrary sensitive text may remain. Use local-only mode for confidential data. The reviewer can make mistakes. A failure or timeout hands enforcement back to a person or refuses when no UI is available.
 
 ## Language
 

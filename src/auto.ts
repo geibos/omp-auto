@@ -2,8 +2,18 @@ import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent';
 import { critical, editTargets } from './critical.ts';
 import { decision, operatorRules, Refusals } from './rules.ts';
 import { Intent } from './intent.ts';
-
 import { language } from './language.ts';
+
+type CheckInput = {
+  toolName: string; toolCallId: string; parentToolCallId?: string; input: object;
+  approvalMode?: string; humanApproved?: boolean; masked?: boolean;
+};
+type ShadowOutcome = 'allow' | 'ask' | 'deny' | 'timeout' | 'failure' | 'cancelled' | 'busy';
+interface CompatibleHost {
+  finalToolCallVersion: 1;
+  on(event: 'tool_call_final', handler: (input: CheckInput, ctx: ExtensionContext) => Promise<{ block: boolean; reason: string } | undefined>): void;
+  on(event: 'tool_shadow', handler: (result: { decision: ShadowOutcome; durationMs: number }) => void): void;
+}
 
 // Keep terminal controls, bidi overrides and multiline payloads out of the prompt layout.
 function display(value: unknown): string {
@@ -22,15 +32,25 @@ function describe(tool: string, input: Record<string, unknown>): string {
     query: input.query ?? input.sql, command: input.command });
 }
 
-// tool_call sees the original arguments, not other handlers' replacements.
-// Returning void lets OMP continue its checks; it never answers a host prompt.
+// Stock OMP exposes only pre-rewrite arguments. Never claim semantic enforcement there.
 export default function auto(omp: ExtensionAPI): void {
   const { text: t, reason: translate } = language(process.env);
   const once = t('Allow once', 'Разрешить один раз');
   let rule: ReturnType<typeof operatorRules>;
   const contextMode = process.env.OMP_AUTO_CONTEXT ?? 'shadow';
+  const host = 'finalToolCallVersion' in omp && omp.finalToolCallVersion === 1
+    ? omp as unknown as CompatibleHost : undefined;
+  const semantic = contextMode === 'auto';
+  const shadow = process.env.OMP_AUTO_SHADOW_MODEL === '1';
+  if ((semantic || shadow) && (!host || (semantic && shadow))) {
+    const reason = t('Use the compatible OMP host and choose either auto or model shadow.',
+      'Нужен совместимый OMP. Выберите либо auto, либо теневой режим модели.');
+    omp.on('session_start', (_, ctx) => { ctx.ui.notify(`omp-auto: ${reason}`, 'error'); });
+    omp.on('tool_call', () => ({ block: true, reason: `omp-auto: ${reason}` }));
+    return;
+  }
   try {
-    if (contextMode !== 'shadow' && contextMode !== 'enforce') throw new Error('Invalid context mode');
+    if (!semantic && contextMode !== 'shadow' && contextMode !== 'enforce') throw new Error('Invalid context mode');
     rule = operatorRules(process.env.OMP_AUTO_RULES);
   } catch {
     // Ordinary discovery can ignore a failed factory. Keep a visible blocking handler instead.
@@ -44,7 +64,22 @@ export default function auto(omp: ExtensionAPI): void {
   const intent = new Intent();
   const refusals = new Refusals();
   const enforce = contextMode === 'enforce';
-  const mode = enforce ? 'critical + context' : 'critical only';
+  const reviewingNow = (ctx: ExtensionContext) => host !== undefined &&
+    (ctx as ExtensionContext & { currentApprovalMode?(): string }).currentApprovalMode?.() === 'auto-review';
+  const mode = (ctx: ExtensionContext) => reviewingNow(ctx) ? 'auto · /auto-review status'
+    : enforce ? 'critical + context' : 'critical only';
+  const reviews = new Map<string, number>();
+  if (host) omp.on('tool_approval_resolved', (event, ctx) => {
+    if (event.sessionId !== ctx.sessionManager.getSessionId()) return;
+    const { review } = event as typeof event & { review?: { decision: string; via: string } };
+    if (!review) return;
+    const key = `${review.decision}/${review.via}`;
+    reviews.set(key, (reviews.get(key) ?? 0) + 1);
+  });
+  const estimates = new Map<ShadowOutcome, number>();
+  if (shadow) host?.on('tool_shadow', event => {
+    estimates.set(event.decision, (estimates.get(event.decision) ?? 0) + 1);
+  });
   let predictedAsk = 0, predictedDeny = 0;
   let pending: AbortController | undefined;
   let passed = 0, approved = 0, stopped = 0;
@@ -57,12 +92,14 @@ export default function auto(omp: ExtensionAPI): void {
     passed = approved = stopped = silentStops = 0;
     tools.clear();
     reasons.clear();
+    estimates.clear();
+    reviews.clear();
     intent.reset();
     refusals.reset();
     predictedAsk = predictedDeny = 0;
   };
   const status = (ctx: ExtensionContext) => {
-    if (ctx.hasUI && ctx.agent.kind === 'main') ctx.ui.setStatus('omp-auto', `omp-auto · ${mode}`);
+    if (ctx.hasUI && ctx.agent.kind === 'main') ctx.ui.setStatus('omp-auto', `omp-auto · ${mode(ctx)}`);
   };
   omp.on('session_start', (_, ctx) => {
     reset();
@@ -105,20 +142,26 @@ export default function auto(omp: ExtensionAPI): void {
         lines.push(`${name}: ${counts.prompts}/${counts.calls}`);
       }
       const rate = calls ? `${(100 * prompts / calls).toFixed(1)}%` : t('no data', 'нет данных');
+      if (host) lines.push(t('Final-input veto active', 'Контроль окончательного ввода включён'));
+      if (reviews.size) lines.push(t('Host reviewer: ', 'Проверки хоста: ') +
+        Array.from(reviews, ([key, count]) => `${key}=${count}`).join(' '));
+      if (shadow) lines.push(t('Model shadow: ', 'Теневые оценки модели: ') +
+        Array.from(estimates, ([outcome, count]) => `${outcome}=${count}`).join(' '));
       if (reasons.size) lines.push(t('Prompt reasons:', 'Причины запросов:'));
       for (const [reason, count] of reasons) lines.push(`${reason}: ${count}`);
       ctx.ui.notify([
-        `omp-auto: ${mode} · ${t('passed', 'без вопроса')}: ${passed} · ${t('approved', 'согласовано')}: ${approved} · ${t('blocked', 'остановлено')}: ${stopped}`,
+        `omp-auto: ${mode(ctx)} · ${t('passed', 'без вопроса')}: ${passed} · ${t('approved', 'согласовано')}: ${approved} · ${t('blocked', 'остановлено')}: ${stopped}`,
         `${t('Extension prompts', 'Запросы расширения')}: ${prompts}/${calls} (${rate})`,
         `${t('Blocked without prompting', 'Без диалога остановлено')}: ${silentStops}`,
-        `${t('Context', 'Контекст')} (${enforce ? 'enforce' : 'shadow'}): deny=${predictedDeny} ask=${predictedAsk}`,
+        `${t('Context', 'Контекст')} (${enforce || reviewingNow(ctx) ? 'enforce' : 'shadow'}): deny=${predictedDeny} ask=${predictedAsk}`,
         t('Task restrictions cover file deletion and direct file tools in the main session.', 'Ограничения поручения: удаление файлов и прямые файловые инструменты основной сессии.'),
         ...lines,
         t('These are extension decisions, not execution results. OMP policy still applies.', 'Это решения расширения, не результаты исполнения. Штатная политика OMP действует отдельно.'),
       ].join('\n'), 'info');
     },
   });
-  omp.on('tool_call', async (event, ctx) => {
+  const check = async (event: CheckInput, ctx: ExtensionContext) => {
+    const reviewing = event.approvalMode === 'auto-review';
     const { toolName, toolCallId, parentToolCallId } = event;
     const input = event.input as Readonly<Record<string, unknown>>;
     const policy = restriction(toolName);
@@ -126,7 +169,7 @@ export default function auto(omp: ExtensionAPI): void {
     const predicted = ctx.agent.kind === 'main' ? intent.predict(toolName, risk) : undefined;
     if (predicted === 'deny') predictedDeny++;
     if (predicted === 'ask') predictedAsk++;
-    const result = decision(policy, enforce ? predicted : undefined, risk);
+    const result = decision(policy, enforce || reviewing ? predicted : undefined, risk);
     const name = toolName.startsWith('mcp__') ? 'mcp'
       : /^(bash|eval|write|edit|ast_edit|apply_patch|read|task)$/.test(toolName) ? toolName : 'other';
     let counts = tools.get(name);
@@ -155,6 +198,11 @@ export default function auto(omp: ExtensionAPI): void {
       }
       if (ctx.hasUI) ctx.ui.notify(`omp-auto: ${reason}. ${t('Call blocked.', 'Вызов остановлен.')}`, 'warning');
       return block(t('Preserve the original data. Continue the permitted work or describe the proposed changes', 'Сохрани исходные данные. Продолжи разрешённую часть задачи или покажи предложенные изменения текстом'));
+    }
+    if (event.humanApproved) {
+      refusals.progress();
+      approved++;
+      return;
     }
     if (!ctx.hasUI || ctx.agent.kind !== 'main') {
       silentStops++;
@@ -195,5 +243,7 @@ export default function auto(omp: ExtensionAPI): void {
     } finally {
       if (pending === controller) pending = undefined;
     }
-  });
+  };
+  if (host) host.on('tool_call_final', check);
+  else omp.on('tool_call', check);
 }
