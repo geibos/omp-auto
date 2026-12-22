@@ -11,4 +11,4 @@
 ## 3. Release
 - [x] 3.1 Compare real workloads and held-out tasks, costs, latency and failures.
 - [x] 3.2 Verify bilingual package, installation, upgrade and rollback together with the host.
-- [ ] 3.3 Publish and verify GitHub, npm and host artifacts only after all gates pass.
+- [x] 3.3 Publish and verify GitHub, npm and host artifacts only after all gates pass.
