@@ -34,7 +34,7 @@ for (const action of ['deny', 'approve', 'context', 'positional']) test(`daily l
           const result = messages.findLast((m: { role: string }) => m.role === 'tool');
           assert.equal(result?.tool_call_id, 'call_probe_0');
           if (action === 'deny') assert.match(JSON.stringify(result.content), /omp-auto/);
-          if (action === 'context' || action === 'positional') assert.match(JSON.stringify(result.content), /Запрет в текущем поручении/);
+          if (action === 'context' || action === 'positional') assert.match(JSON.stringify(result.content), /Forbidden by the current request/);
           assert.equal(existsSync(marker), action !== 'approve');
         }
         reply(res, requests, requests === 0 ? 'rm disposable.txt' : undefined);

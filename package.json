@@ -1,6 +1,6 @@
 {
   "name": "omp-auto",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Local, one-time confirmations for destructive operations in Oh My Pi.",
   "author": "Evgeniy Kramsakov",
   "license": "MIT",
@@ -16,6 +16,7 @@
     "src/auto.ts",
     "src/critical.ts",
     "src/intent.ts",
+    "src/language.ts",
     "src/rules.ts"
   ],
   "omp": {

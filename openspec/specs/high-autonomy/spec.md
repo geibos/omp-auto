@@ -80,3 +80,10 @@ Pending approvals SHALL be discarded at stale boundaries. Repeated refusals SHAL
 #### Scenario: Repeated refusal
 - **WHEN** the policy repeatedly refuses actions in a turn
 - **THEN** the agent receives guidance to stop retrying and consult the operator
+
+### Requirement: Localized interface
+The plugin SHALL render English by default and Russian for Russian locales, with OMP_AUTO_LANG taking priority.
+
+#### Scenario: Explicit override
+- **WHEN** an English UI receives a Russian instruction
+- **THEN** the decision is unchanged and the explanation is in English

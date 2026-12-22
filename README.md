@@ -28,6 +28,10 @@ Restart after changing plugins. If replacing another approval extension, verify 
 
 For npm installs, use `omp plugin upgrade omp-auto` or `omp plugin uninstall omp-auto` instead of the marketplace commands above.
 
+## Language
+
+Use `OMP_AUTO_LANG=en omp` or `OMP_AUTO_LANG=ru omp` to override the interface language. Otherwise the extension checks `LC_ALL`, `LC_MESSAGES`, then `LANG`. Russian locales use Russian; other locales default to English. OMP controls its own buttons. Both English and Russian task restrictions work in either language.
+
 ## Local rules and task context
 
 ```sh

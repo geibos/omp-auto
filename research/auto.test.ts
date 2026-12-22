@@ -139,6 +139,7 @@ async function exercise(t: TestContext, mode: keyof typeof scenarios, baseline?:
   assert.ok(address && typeof address !== 'string');
   const { root, cwd, agent, env } = createWorkspace(address.port);
   t.after(() => removeWorkspace(root));
+  env.OMP_AUTO_LANG = 'ru';
   if (mode === 'rules') env.OMP_AUTO_RULES = '{"deny":["bash"],"ask":["write"]}';
   if (mode === 'enforce' || mode === 'checkpoint' || mode === 'escalation') env.OMP_AUTO_CONTEXT = 'enforce';
   const marker = join(cwd, 'disposable.txt');

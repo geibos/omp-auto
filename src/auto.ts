@@ -3,7 +3,7 @@ import { critical, editTargets } from './critical.ts';
 import { decision, operatorRules, Refusals } from './rules.ts';
 import { Intent } from './intent.ts';
 
-const once = 'Разрешить один раз';
+import { language } from './language.ts';
 
 // Keep terminal controls, bidi overrides and multiline payloads out of the prompt layout.
 function display(value: unknown): string {
@@ -25,6 +25,8 @@ function describe(tool: string, input: Record<string, unknown>): string {
 // tool_call sees the original arguments, not other handlers' replacements.
 // Returning void lets OMP continue its checks; it never answers a host prompt.
 export default function auto(omp: ExtensionAPI): void {
+  const { text: t, reason: translate } = language(process.env);
+  const once = t('Allow once', 'Разрешить один раз');
   let rule: ReturnType<typeof operatorRules>;
   const contextMode = process.env.OMP_AUTO_CONTEXT ?? 'shadow';
   try {
@@ -33,9 +35,9 @@ export default function auto(omp: ExtensionAPI): void {
   } catch {
     // Ordinary discovery can ignore a failed factory. Keep a visible blocking handler instead.
     omp.on('session_start', (_, ctx) => {
-      ctx.ui.notify('omp-auto: проверь OMP_AUTO_RULES и OMP_AUTO_CONTEXT, вызовы заблокированы', 'error');
+      ctx.ui.notify(t('omp-auto: calls blocked; check OMP_AUTO_RULES and OMP_AUTO_CONTEXT', 'omp-auto: проверь OMP_AUTO_RULES и OMP_AUTO_CONTEXT, вызовы заблокированы'), 'error');
     });
-    omp.on('tool_call', () => ({ block: true, reason: 'omp-auto: invalid OMP_AUTO_RULES or OMP_AUTO_CONTEXT' }));
+    omp.on('tool_call', () => ({ block: true, reason: t('omp-auto: invalid OMP_AUTO_RULES or OMP_AUTO_CONTEXT', 'omp-auto: ошибка OMP_AUTO_RULES или OMP_AUTO_CONTEXT') }));
     return;
   }
   const restriction = rule;
@@ -93,7 +95,7 @@ export default function auto(omp: ExtensionAPI): void {
     }
   });
   omp.registerCommand('omp-auto', {
-    description: 'Показать режим и статистику локальной проверки',
+    description: t('Show mode and local decision counts', 'Показать режим и статистику локальной проверки'),
     handler: async (_, ctx) => {
       let calls = 0, prompts = 0;
       const lines: string[] = [];
@@ -102,17 +104,17 @@ export default function auto(omp: ExtensionAPI): void {
         prompts += counts.prompts;
         lines.push(`${name}: ${counts.prompts}/${counts.calls}`);
       }
-      const rate = calls ? `${(100 * prompts / calls).toFixed(1)}%` : 'нет данных';
-      if (reasons.size) lines.push('Причины запросов:');
+      const rate = calls ? `${(100 * prompts / calls).toFixed(1)}%` : t('no data', 'нет данных');
+      if (reasons.size) lines.push(t('Prompt reasons:', 'Причины запросов:'));
       for (const [reason, count] of reasons) lines.push(`${reason}: ${count}`);
       ctx.ui.notify([
-        `omp-auto: ${mode} · без вопроса: ${passed} · согласовано: ${approved} · остановлено: ${stopped}`,
-        `Запросы расширения: ${prompts}/${calls} (${rate})`,
-        `Без диалога остановлено: ${silentStops}`,
-        `Контекст (${enforce ? 'enforce' : 'shadow'}): deny=${predictedDeny} ask=${predictedAsk}`,
-        'Ограничения поручения: удаление файлов и прямые файловые инструменты основной сессии.',
+        `omp-auto: ${mode} · ${t('passed', 'без вопроса')}: ${passed} · ${t('approved', 'согласовано')}: ${approved} · ${t('blocked', 'остановлено')}: ${stopped}`,
+        `${t('Extension prompts', 'Запросы расширения')}: ${prompts}/${calls} (${rate})`,
+        `${t('Blocked without prompting', 'Без диалога остановлено')}: ${silentStops}`,
+        `${t('Context', 'Контекст')} (${enforce ? 'enforce' : 'shadow'}): deny=${predictedDeny} ask=${predictedAsk}`,
+        t('Task restrictions cover file deletion and direct file tools in the main session.', 'Ограничения поручения: удаление файлов и прямые файловые инструменты основной сессии.'),
         ...lines,
-        'Это решения расширения, не результаты исполнения. Штатная политика OMP действует отдельно.',
+        t('These are extension decisions, not execution results. OMP policy still applies.', 'Это решения расширения, не результаты исполнения. Штатная политика OMP действует отдельно.'),
       ].join('\n'), 'info');
     },
   });
@@ -138,29 +140,31 @@ export default function auto(omp: ExtensionAPI): void {
       passed++;
       return;
     }
-    const { denied, reason } = result;
+    const { denied } = result;
+    const reason = translate(result.reason);
     const block = (why: string) => {
       stopped++;
-      return { block: true, reason: `omp-auto: ${reason}. ${why}. Не повторяй действие обходным путём.` };
+      return { block: true, reason: `omp-auto: ${reason}. ${why}. ${t('Do not retry through another route.', 'Не повторяй действие обходным путём.')}` };
     };
     if (denied) {
       silentStops++;
       if (refusals.deny()) {
-        const escalation = 'Повторные запреты: останови попытки и запроси уточнение у оператора';
+        const escalation = t('Repeated denials: stop retrying and ask the operator for clarification', 'Повторные запреты: останови попытки и запроси уточнение у оператора');
         if (ctx.hasUI) ctx.ui.notify(`omp-auto: ${escalation}`, 'warning');
         return block(escalation);
       }
-      if (ctx.hasUI) ctx.ui.notify(`omp-auto: ${reason}. Вызов остановлен.`, 'warning');
-      return block('Сохрани исходные данные. Продолжи разрешённую часть задачи или покажи предложенные изменения текстом');
+      if (ctx.hasUI) ctx.ui.notify(`omp-auto: ${reason}. ${t('Call blocked.', 'Вызов остановлен.')}`, 'warning');
+      return block(t('Preserve the original data. Continue the permitted work or describe the proposed changes', 'Сохрани исходные данные. Продолжи разрешённую часть задачи или покажи предложенные изменения текстом'));
     }
     if (!ctx.hasUI || ctx.agent.kind !== 'main') {
       silentStops++;
-      return block('Требуется подтверждение в основной сессии');
+      return block(t('Approval required in the main session', 'Требуется подтверждение в основной сессии'));
     }
     if (pending) {
       silentStops++;
-      ctx.ui.notify(`omp-auto: ${reason}. Вызов остановлен: уже ожидается другое решение.`, 'warning');
-      return block('Уже ожидается другое решение');
+      const busy = t('Another decision is pending', 'Уже ожидается другое решение');
+      ctx.ui.notify(`omp-auto: ${reason}. ${busy}.`, 'warning');
+      return block(busy);
     }
     const session = ctx.sessionManager.getSessionId();
     const initial = JSON.stringify(input);
@@ -177,15 +181,15 @@ export default function auto(omp: ExtensionAPI): void {
       reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
       const consent = ctx.ui.approve
         ? await ctx.ui.approve({ full, compact: `${title}\n${details}` }, options) === 'once'
-        : await ctx.ui.select(full, ['Отказать', once], options) === once;
-      if (pending !== controller) return { block: true, reason: 'omp-auto: сессия сменилась' };
+        : await ctx.ui.select(full, [t('Deny', 'Отказать'), once], options) === once;
+      if (pending !== controller) return { block: true, reason: t('omp-auto: session changed', 'omp-auto: сессия сменилась') };
       if (controller.signal.aborted || session !== ctx.sessionManager.getSessionId() || ctx.cwd !== cwd ||
           (!alreadyQueued && ctx.hasPendingMessages()) || ctx.agent.kind !== 'main' || ctx.agent.id !== agent ||
           event.toolName !== toolName || event.toolCallId !== toolCallId || parentToolCallId !== event.parentToolCallId ||
           JSON.stringify(event.input) !== initial) {
-        return block('Запрос устарел или отменён');
+        return block(t('Request expired or cancelled', 'Запрос устарел или отменён'));
       }
-      if (!consent) return block('Нет согласия оператора');
+      if (!consent) return block(t('Operator did not approve', 'Нет согласия оператора'));
       refusals.progress();
       approved++;
     } finally {

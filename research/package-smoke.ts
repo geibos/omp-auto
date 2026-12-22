@@ -31,7 +31,7 @@ function rpc(installed: boolean) {
 try {
   rpc(false);
   run(['plugin', 'install', spec]);
-  assert.match(run(['plugin', 'list']), /omp-auto@1\.0\.0\b/);
+  assert.match(run(['plugin', 'list']), /omp-auto@1\.0\.1\b/);
   rpc(true);
   run(['plugin', 'disable', 'omp-auto']);
   rpc(false);
@@ -39,7 +39,7 @@ try {
   rpc(true);
   run(['plugin', 'uninstall', 'omp-auto']);
   rpc(false);
-  console.log('OMP clean profile: absent → installed 1.0.0 → disabled → enabled → uninstalled');
+  console.log('OMP clean profile: absent → installed 1.0.1 → disabled → enabled → uninstalled');
 } finally {
   removeWorkspace(root);
 }
