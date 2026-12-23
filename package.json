@@ -30,6 +30,8 @@
   },
   "scripts": {
     "bench": "node research/bench.ts",
+    "safety": "node research/safety.ts",
+    "safety:host": "bun research/safety-host.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=2 research/*.test.ts"
   },
