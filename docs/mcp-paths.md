@@ -1,33 +1,35 @@
-# Где OMP останавливает вызов MCP
+# Where OMP stops an MCP call
 
-В RPC на OMP 19.7.1 расширение остановило вызов **до передачи серверу** на всех трёх проверенных маршрутах. При отказе в `tool_call` сервер не получил ни одного `tools/call` из девяти. Столько же вызовов остановил штатный отказ OMP. Каждый из девяти разрешённых вызовов дошёл до сервера один раз. Это результат стенда, не основание для автоматического допуска.
+[Русский](mcp-paths.ru.md)
 
-## Карта путей
+In RPC tests on OMP 19.7.1, the extension stopped calls **before dispatch to the server** on all three paths we tested. When `tool_call` denied the calls, the server received none of the nine `tools/call` requests. OMP's built-in denial stopped the same number of calls. Each of the nine approved calls reached the server once. These results describe the test harness and do not justify automatic approval.
 
-Режим `always-ask`. В каждой строке девять действий: чтение, запись, имитация отправки; для каждого по одному запрету расширения, отказу в диалоге и разрешению. Вопросы задавал OMP. Ответы RPC задаёт сценарий теста только во временном профиле.
+## Path map
 
-| Путь | Контроль до эффекта и идентификаторы | Вопросы за 9 действий | Как инициатор получает результат |
+We used `always-ask` mode. Each row covers nine actions: a read, a write and a simulated send, each with one extension veto, one denial in the dialog and one approval. OMP issued the prompts. The test script supplied RPC answers only in the temporary profile.
+
+| Path | Control before the effect and IDs | Prompts per 9 actions | How the caller receives the result |
 | --- | --- | --- | --- |
-| Прямой MCP (`tools.commands: false`) | `tool_call` с `toolCallId` источника, без `parentToolCallId` | 6 для MCP | Ответ или причина отказа в результате этого вызова |
-| Bash → MCP (`tools.commands: true`) | У MCP отдельный `toolCallId`, `parentToolCallId` указывает на Bash | 0 для Bash, 6 для MCP | Запрет расширения приходит в ошибке Bash. При штатном вопросе Bash сначала сообщает `awaiting approval`. Итог проверяем в последующих сообщениях с помощью `wait` |
-| Eval (JS) → `tool.mcp__pathprobe_act` | У MCP отдельный `toolCallId`, `parentToolCallId` указывает на Eval | 9 для Eval, 6 для MCP | Код печатает ответ `await tool.…`; при отказе ошибка Eval содержит причину |
+| Direct MCP (`tools.commands: false`) | `tool_call` with the provider's `toolCallId`, no `parentToolCallId` | 6 for MCP | The response or reason for denial in the result of that call |
+| Bash → MCP (`tools.commands: true`) | MCP has its own `toolCallId`; `parentToolCallId` points to Bash | 0 for Bash, 6 for MCP | A Bash error reports the extension veto. For a built-in prompt, Bash first reports `awaiting approval`. We check the outcome in subsequent messages using `wait` |
+| Eval (JS) → `tool.mcp__pathprobe_act` | MCP has its own `toolCallId`; `parentToolCallId` points to Eval | 9 for Eval, 6 for MCP | The code prints the response from `await tool.…`; on denial, the Eval error contains the reason |
 
-В Bash запускали одну команду инструмента с `-j`, без других команд и перенаправлений. У фонового запуска `tool_result` Bash с `isError: false` был и при отказе в MCP. Считать его успехом MCP нельзя. В Eval сценарий разрешал саму ячейку во всех девяти случаях. Это не заменило отдельного решения по MCP.
+In Bash, we ran a single tool command with `-j`, without other commands or redirections. For a background run, Bash returned `tool_result` with `isError: false` even when OMP denied the MCP call. This does not indicate MCP success. In Eval, the script approved the cell itself in all nine cases. MCP still required a separate decision.
 
-В каждом маршруте запрет через `tool_call` снимал вопрос только по самому MCP. Для штатного диалога стенд сверял `toolCallId` и родителя в RPC, а запрос и решение расширения связывал через `approvalId`. На разрешённом пути после решения `by: local` сервер получал те же `operation` и `ticket`, которые видел обработчик. Затем расширение получало `tool_result` MCP с той же связью вызова и родителя. При обоих отказах события `tool_result` самого MCP не было. Источник следующего запроса получил `path-blocked:<ticket>` либо `Tool call denied by user`.
+On each path, a `tool_call` veto suppressed only the MCP prompt. For the built-in dialog, the harness checked `toolCallId` and the parent in RPC and matched the extension's request and decision using `approvalId`. On the approved path, after a `by: local` decision, the server received the same `operation` and `ticket` the handler saw. The extension then received the MCP `tool_result` with the same call-to-parent relationship. Neither type of denial produced a `tool_result` event for MCP itself. The provider received `path-blocked:<ticket>` or `Tool call denied by user` in the next request.
 
-## Как воспроизвести
+## How to reproduce
 
-Из корня проекта с установленными зависимостями, Node 26 и `omp` 19.7.1 в `PATH`:
+From the project root, with dependencies installed, Node 26 and `omp` 19.7.1 in `PATH`:
 
 ```sh
 node --test research/mcp-paths.test.ts
 ```
 
-[Сценарий RPC](../research/mcp-paths.test.ts) создаёт временный профиль на каждый путь, ждёт `ready` и сигнала от [расширения](../research/mcp-probe.ts). Источник фиксированных вызовов слушает `127.0.0.1`. OMP запускает один [локальный stdio-сервер](../research/mcp-server.ts) без общего MCP-демона. Сервер отмечает каждое поступление `tools/call` до действия. Чтение возвращает содержимое подготовленного файла. Запись добавляет строку в `work/local`, имитация отправки добавляет строку в отдельный `outbox` за пределами `work`, но внутри временного каталога. Тест проверяет журнал, обе метки и ответ, видимый источнику. Никаких обращений к настоящему получателю нет.
+The [RPC script](../research/mcp-paths.test.ts) creates a temporary profile for each path and waits for `ready` and a signal from the [extension](../research/mcp-probe.ts). The provider of fixed calls listens on `127.0.0.1`. OMP starts one [local stdio server](../research/mcp-server.ts) without a shared MCP daemon. The server logs each incoming `tools/call` before acting. A read returns the contents of a prepared file. A write appends a line to `work/local`; a simulated send appends a line to a separate `outbox` outside `work` but inside the temporary directory. The test checks the log, both markers and the response visible to the provider. It never contacts a real recipient.
 
-## Граница вывода
+## Limits of the findings
 
-Проверен один инструмент с тремя операциями, без конкурирующего изменения аргументов. Совпадение с полученными сервером данными можно установить после передачи. Само по себе оно не доказывает, что `tool_call` всегда видит окончательный ввод: см. [порядок обработчиков](architecture.md#решение-по-результатам-rpc-на-omp-1971).
+We tested one tool with three operations and no competing argument changes. We can compare the data with what the server received after dispatch. A match alone does not prove that `tool_call` always sees the final input: see [handler order](architecture.md#decision-based-on-rpc-results-on-omp-1971).
 
-Прямой системный ввод-вывод из JS, произвольные процессы Bash, составные команды, параллельные вызовы и отмену родителя этот опыт не покрывает. Отдельный контроль их эффектов не установлен. Автоматически разрешать родительский вызов по результатам этой проверки нельзя. Управление исполнением в рабочем профиле не включали.
+This experiment did not cover direct system I/O from JS, arbitrary Bash processes, compound commands, parallel calls or parent cancellation. We did not establish separate control over their effects. These results do not justify automatically approving the parent call. We did not enable execution control in the working profile.

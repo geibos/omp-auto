@@ -1,12 +1,12 @@
 ## Why
-Перенаправление перед командой может скрыть имя опасной операции.
+A redirection before a command can hide the name of a dangerous operation.
 
 ## What Changes
-Различать перенаправления, их цели и аргументы команды.
+Distinguish redirections, their targets and command arguments.
 
 ## Capabilities
 ### Modified Capabilities
-- `high-autonomy`: распознавание составных операций с перенаправлением.
+- `high-autonomy`: recognition of compound operations with redirection.
 
 ## Impact
-Локальный анализ Bash и оболочек в Eval. Генератор только для тестов.
+Local analysis of Bash and shells in Eval. The generator is for tests only.

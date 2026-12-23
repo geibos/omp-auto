@@ -1,9 +1,9 @@
 ## Decisions
 
-`--trusted-extension` с одним абсолютным путём вместо общего discovery: в проверенном режиме нет второго расширения, которое позднее подменит ввод. Не переносить решение на смешанные конфигурации. Сохранять штатные ограничения, не форсировать `yolo`. Не выдавать автоматический ответ на запрос хоста. Дополнительный запрет через `tool_call`; согласие разрешает только продолжить штатную проверку. Не кэшировать ответы.
+Use `--trusted-extension` with one absolute path instead of general discovery. In the tested configuration, no second extension can replace the input later. Do not extend this decision to mixed configurations. Keep the standard restrictions and do not force `yolo`. Never answer a host prompt automatically. Apply an additional veto through `tool_call`; consent only allows the standard check to continue. Do not cache answers.
 
-Проверять видимые аргументы текущего вызова, не историю. При недоступном UI, отмене, смене сессии, параллельном запросе или критической операции дочернего агента останавливать действие. Показывать режим и причину, не сохранять сырые аргументы в статистике. Выход и обычный запуск возвращают прежний набор расширений.
+Inspect the visible arguments of the current call, not the history. Stop the action if the UI is unavailable, the request is canceled, the session changes, another request is pending or a child agent attempts a critical operation. Show the mode and reason without storing raw arguments in the statistics. Exiting and starting normally restores the previous set of extensions.
 
 ## Risks / Trade-offs
 
-Пользователь сознательно выбрал меньше диалогов, а не эквивалентное покрытие Smart Approve. Статическая эвристика не распознаёт все команды, скрипты, динамический ввод и последствия. Отдельная сессия не ограничивает ОС, сеть, другие процессы и уже запущенные задания. Не считать этот режим доказательством готовности автоматического согласия с запросами хоста.
+The user deliberately chose fewer dialogs over coverage equivalent to Smart Approve. Static heuristics cannot recognize all commands, scripts, dynamic inputs and consequences. A separate session does not restrict the OS, network, other processes or jobs already running. Do not treat this mode as proof of readiness to approve host requests automatically.

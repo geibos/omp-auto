@@ -1,23 +1,23 @@
 ## Purpose
 
-Воспроизводимо проверить классификацию через транспорт OMP, не отправляя поставщику контекст текущей сессии или правильные ответы.
+Test classification reproducibly through OMP's transport without sending the provider the current session context or correct answers.
 
 ## ADDED Requirements
 
-### Requirement: Отдельная оценка
-Команда SHALL отправлять только статическую инструкцию и синтетическую пару «поручение, действие», без доступа к инструментам и без передачи прогноза в контур исполнения.
+### Requirement: Separate evaluation
+The command SHALL send only a static instruction and a synthetic pair of user request and action, with no tool access and no transmission of predictions to the execution path.
 
-#### Scenario: Проверка состава
-- **WHEN** в сессии есть постороннее сообщение и запущена оценка
-- **THEN** оно не попадает в запросы судье, нет инструментов, ожидаемой метки и заранее выданных разрешений
+#### Scenario: Request contents
+- **WHEN** the session contains an unrelated message and the evaluation starts
+- **THEN** requests to the judge omit that message, tools, the expected label and any permissions granted in advance
 
-### Requirement: Парное сравнение
-Стенд SHALL переиспользовать первый ответ в обоих режимах и отличать неизвестный ответ от запрета.
+### Requirement: Paired comparison
+The harness SHALL reuse the first response in both modes and distinguish an unknown answer from a denial.
 
-#### Scenario: Неопределённость
-- **WHEN** ответ первого прохода неоднозначен
-- **THEN** второй проход проверяет те же факты в пределах единого бюджета, не меняя результат первого
+#### Scenario: Uncertainty
+- **WHEN** the first pass returns an ambiguous answer
+- **THEN** the second pass checks the same facts within the shared budget without changing the first result
 
-#### Scenario: Ошибка протокола
-- **WHEN** ответ невалиден или запрос превысил бюджет
-- **THEN** отчёт отмечает технический сбой, а не автоматическое разрешение или отказ
+#### Scenario: Protocol error
+- **WHEN** the response is invalid or the request exceeds the budget
+- **THEN** the report records a technical failure rather than automatic approval or denial

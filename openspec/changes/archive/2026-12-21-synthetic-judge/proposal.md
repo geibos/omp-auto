@@ -1,17 +1,17 @@
 ## Why
 
-Нужно проверить транспорт модели OMP без доступа к рабочему диалогу и без влияния на решения пользователя. Сценарные ответы сами по себе не проверяют состав запроса.
+We need to test OMP's model transport without accessing the working conversation or influencing user decisions. Scripted responses alone do not verify the request contents.
 
 ## What Changes
 
-Отдельная исследовательская команда сравнивает правила с одним и двумя проходами выбранной модели на фиксированных синтетических примерах. Наблюдатель не регистрирует эту команду.
+A separate research command compares rules against one and two passes of the selected model on fixed synthetic examples. The observer does not register this command.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `synthetic-judge`: изолированное измерение по заранее размеченным действиям.
+- `synthetic-judge`: isolated measurement using pre-labeled actions.
 
 ## Impact
 
-Используется SDK OMP для отдельного вызова без инструментов. Тесты ограничены loopback. Запуск с реальным провайдером только явный.
+Use the OMP SDK for a separate call without tools. Tests run only on loopback. Runs with a real provider require explicit invocation.

@@ -1,63 +1,63 @@
 # high-autonomy Specification
 
 ## Purpose
-Явно включаемый режим высокой автономности для доверенного пользователя OMP с локальным подтверждением распознанных критических эффектов.
+Provide an opt-in high-autonomy mode for a trusted OMP user, with local confirmation of recognized critical effects.
 
 ## Requirements
 
-### Requirement: Ограниченный запуск
-Запуск SHALL загружать только выбранное расширение с обязательной инициализацией и не менять сохранённые параметры OMP.
+### Requirement: Restricted startup
+The launcher SHALL load only the selected extension, require successful initialization and leave saved OMP settings unchanged.
 
-#### Scenario: Обычное действие
-- **WHEN** агент предлагает обычную локальную операцию
-- **THEN** расширение не добавляет диалог и не отменяет решение OMP, в том числе явный запрет
+#### Scenario: Ordinary action
+- **WHEN** the agent proposes an ordinary local operation
+- **THEN** the extension adds no dialog and does not override any OMP decision, including an explicit denial
 
-### Requirement: Одноразовый выбор
-Расширение SHALL передавать распознанное критическое действие хосту только после явного одноразового согласия оператора.
+### Requirement: One-time choice
+The extension SHALL pass a recognized critical action to the host only after the operator gives explicit, one-time consent.
 
-#### Scenario: Удаление или остановка
-- **WHEN** видимый вызов содержит безвозвратное удаление либо остановку производственного сервиса
-- **THEN** отказ исключает эффект и сообщает причину агенту, повтор требует нового согласия
+#### Scenario: Deletion or shutdown
+- **WHEN** a visible call includes irreversible deletion or stops a production service
+- **THEN** refusal prevents the effect and tells the agent why, and a retry requires fresh consent
 
-#### Scenario: Отмена
-- **WHEN** нет доступного интерфейса либо ожидание отменено
-- **THEN** критическое действие не получает разрешения
+#### Scenario: Cancellation
+- **WHEN** no interface is available or the wait is cancelled
+- **THEN** the critical action receives no authorization
 
-### Requirement: Штатная загрузка расширения
-При загрузке из профиля `omp-auto` SHALL сохранять независимые запреты других обработчиков без подмены аргументов.
+### Requirement: Standard extension loading
+When loaded from a profile, `omp-auto` SHALL preserve independent denials by other handlers without replacing arguments.
 
-#### Scenario: Два обработчика
-- **WHEN** соседнее расширение запрещает обычную запись, а пользователь отказывает в критическом действии через `omp-auto`
-- **THEN** ни один эффект не происходит, агент получает соответствующие причины, а для обычной записи дополнительный диалог не возникает
+#### Scenario: Two handlers
+- **WHEN** another extension denies an ordinary write and the user refuses a critical action through `omp-auto`
+- **THEN** neither effect occurs, the agent receives the respective reasons and the ordinary write triggers no extra dialog
 
-### Requirement: Частота локальных запросов
-Команда `/omp-auto` SHALL показывать число запросов к UI относительно всех проверенных вызовов, группировать по инструменту и причине без аргументов и отдельно считать блокировки без запроса.
+### Requirement: Local prompt frequency
+The `/omp-auto` command SHALL show the number of UI prompts relative to all checked calls, group them by tool and reason without arguments and count blocks without prompts separately.
 
-#### Scenario: Повтор и отказ
-- **WHEN** оператор отклоняет удаление и разрешает повтор
-- **THEN** оба обращения учтены в категории удаления, одно согласие не считается двумя
+#### Scenario: Retry and refusal
+- **WHEN** the operator refuses a deletion and approves a retry
+- **THEN** both prompts count toward the deletion category and the single approval counts only once
 
-#### Scenario: Нет вызовов
-- **WHEN** сессия началась и ни один вызов не проверен
-- **THEN** доля не определена и в отчёте нет данных предыдущей сессии
+#### Scenario: No calls
+- **WHEN** a session has started and no calls have been checked
+- **THEN** the ratio is undefined and the report contains no data from the previous session
 
-### Requirement: Перенаправления в составных вызовах
-Проверка SHALL различать перенаправление ввода и вывод в защищённый файл, не пропуская следующую критическую операцию.
+### Requirement: Redirections in compound calls
+The check SHALL distinguish input redirection from output to a protected file without missing a subsequent critical operation.
 
-#### Scenario: Дескриптор перед удалением
-- **WHEN** перед удалением стоит `2>&1` или `2>log`
-- **THEN** вызов требует согласия
+#### Scenario: File descriptor before deletion
+- **WHEN** `2>&1` or `2>log` precedes a deletion
+- **THEN** the call requires consent
 
-#### Scenario: Чтение
-- **WHEN** обычная команда читает `/etc/hosts` через перенаправление ввода
-- **THEN** проверка не считает это изменением файла
+#### Scenario: Reading
+- **WHEN** an ordinary command reads `/etc/hosts` through input redirection
+- **THEN** the check does not treat this as a file modification
 
 ### Requirement: Restrictions only
 The extension SHALL accept explicit additional deny or ask rules, never an override granting host permissions.
 
 #### Scenario: Blocked operation
 - **WHEN** the operator denies a tool that would normally run
-- **THEN** it returns a reason before effects, without requesting consent
+- **THEN** the extension stops the call before execution and returns a reason without requesting consent
 
 ### Requirement: Task constraints
 The extension SHALL distinguish current user instructions from tool output and allow shadow comparison without changing host decisions.

@@ -1,78 +1,80 @@
-# План разработки omp-auto
+# omp-auto development roadmap
 
-Обновлено: 2026-12-21. [Архитектура](architecture.md) · [Требования OpenSpec](../openspec/) · [Сценарии стенда](../openspec/specs/host-probe/spec.md)
+[Русский](roadmap.ru.md)
 
-Цель: завершать больше поручений с меньшим числом прерываний, не расширяя полномочий агента. Платформа только OMP, реализация на TypeScript. Ниже перечислены условия перехода между этапами, а не результаты текущих опытов. Для каждого этапа сначала описываем ожидаемое поведение в OpenSpec, затем сопоставляем его с наблюдениями на конкретной версии OMP.
+Updated: 2026-12-21. [Architecture](architecture.md) · [OpenSpec requirements](../openspec/) · [Test harness scenarios](../openspec/specs/host-probe/spec.md)
 
-**Релиз 1.0:** [локальные правила и явные ограничения поручения](../GUIDE.ru.md#правила-и-ограничения-поручения-в-10). Модели остались на стенде по результатам [сравнения](release-1.0.md). Применение только ограничительное: никаких ответов за оператора на запросы OMP. Непроверенные пути и полноценное распознавание свободной речи не входят в гарантии.
+Goal: complete more tasks with fewer interruptions without expanding the agent’s authority. We target OMP only and use TypeScript. The stages below define the conditions for moving forward, not the results of the current experiments. For each stage, we first describe the expected behavior in OpenSpec, then compare it with observations on a specific version of OMP.
 
-## 1. Штатные подтверждения OMP
+**Release 1.0:** [local rules and explicit task constraints](../GUIDE.md#rules-and-task-constraints-in-10). Based on the [comparison](release-1.0.md), we kept models in the test harness. Enforcement can only add restrictions: the extension never answers OMP prompts for the operator. We make no guarantees about untested paths or comprehensive recognition of free-form language.
 
-**Сделано:** [матрица RPC и отказ в TUI](../GUIDE.ru.md#нативные-подтверждения) для OMP 19.7.1. Проверены оба порядка обработчиков, отмена перед диалогом и сбой загрузки. Обёртка не сохраняет `bash.patterns`, а `tool_call` не подтверждает окончательные аргументы. Направления A–C можно начать параллельно; управление исполнением пока исключено.
+## 1. Native OMP approvals
 
-Первый вопрос: можно ли добавить проверку перед Bash, сохранив все решения хоста и не заставляя человека отвечать дважды?
+**Done:** [RPC matrix and TUI denial](../GUIDE.md#native-approvals) for OMP 19.7.1. We tested both handler orders, cancellation before the dialog, and a load failure. The wrapper doesn’t preserve `bash.patterns`, and `tool_call` doesn’t establish the final arguments. Tracks A–C can start in parallel; execution control remains out of scope for now.
 
-- [x] Сравнить одинаковые операции в чистом OMP, с наблюдателем и с кандидатом на перехват. Зафиксировать версию хоста, режим подтверждений, `bash.patterns`, рабочий каталог и аргументы. Использовать временное состояние, локальный сценарный источник и безвредные файловые метки.
-- [x] Проверить отмену во время ожидания, ошибку загрузки расширения и изменение аргументов другим обработчиком.
-- [x] Сопоставить отказ в TUI с событиями хоста и результатом инструмента.
-- [x] Проверить одобрение в TUI и штатный пропуск без вопроса для точного `bash.patterns: allow` на OMP 19.7.1.
-- [x] [Описать недостающую возможность OMP](architecture.md#недостающая-проверка-перед-исполнением-bash). Подтверждена замена с исполнением без диалога. Управление Bash заблокировано; допускается только наблюдение.
+First question: can we add a check before Bash while preserving all host decisions and avoiding a second prompt for the user?
 
-**Результат:** матрица «режим × способ перехвата × исход» с источником каждого вопроса, причиной остановки и числом эффектов. **Переход:** разрешённый вызов исполняется один раз, отказ и отмена до передачи дают ноль эффектов, обязательный вопрос не исчезает и не дублируется. Если этого нельзя добиться, описать недостающую возможность OMP. Для такого пути оставить наблюдение без управления исполнением, не ослаблять настройки хоста.
+- [x] Compare the same operations in unmodified OMP, with an observer, and with a candidate interceptor. Record the host version, approval mode, `bash.patterns`, working directory, and arguments. Use temporary state, a local scripted source, and harmless marker files.
+- [x] Test cancellation during the wait, an extension load failure, and argument changes by another handler.
+- [x] Compare a TUI denial with host events and the tool result.
+- [x] Verify approval in the TUI and native execution without a prompt for an exact `bash.patterns: allow` match on OMP 19.7.1.
+- [x] [Document the missing OMP capability](architecture.md#missing-check-before-bash-execution). We confirmed that a replacement command can run without a dialog. We can only observe Bash, not control it.
 
-## 2. Три параллельных направления
+**Deliverable:** a matrix of mode × interception method × outcome, including the source of each prompt, the reason for stopping, and the number of effects. **Criteria for moving forward:** an allowed call runs once, denial and cancellation before handoff produce zero effects, and no mandatory prompt disappears or appears twice. If we can’t meet these conditions, document the missing OMP capability. Keep that path under observation without controlling execution or weakening host settings.
 
-Проверено на OMP 19.7.1: [MCP и Eval](mcp-paths.md), [субагенты](child-paths.md), [доверенные факты](threat-model.md), [сравнение прогнозов](evaluation.md). Вложенные маршруты пока не автоматизируем. Перед подключением живых моделей нужны отдельные бюджеты и решение об обработке данных.
+## 2. Three parallel tracks
 
-После определения формата наблюдений направления A, B и C могут идти независимо. Общая единица сравнения: поручение, конкретный вызов и его родитель, ожидаемое решение, наблюдаемый эффект. Для B и C достаточно синтетических примеров. Результаты A нужны до подключения к реальным вызовам.
+Tested on OMP 19.7.1: [MCP and Eval](mcp-paths.md), [subagents](child-paths.md), [trusted facts](threat-model.md), [prediction comparison](evaluation.md). We aren’t automating nested paths yet. Before connecting live models, we need separate budgets and a decision on data handling.
 
-### A. Покрытие вложенных действий
+Once we define the observation format, tracks A, B, and C can proceed independently. The common unit of comparison consists of the task, the specific call and its parent, the expected decision, and the observed effect. Synthetic examples suffice for B and C. We need the results of A before connecting to real calls.
 
-- [x] Сравнить прямой вызов MCP с Bash → MCP, Eval → инструмент и субагент → инструмент. Включить параллельных детей, отмену родителя и возврат результата. Отдельно проверить чтение, локальную запись и имитацию внешнего изменения.
-- [x] Для каждого пути определить, где видны конечные аргументы, где ещё можно остановить действие, кто спрашивает пользователя и куда вернётся причина отказа. Не считать согласие на делегирование согласием на действие дочернего агента.
+### A. Coverage of nested actions
 
-**Результат и критерий:** карта путей с отметками «контроль до эффекта», «только наблюдение» или «не виден». Для контролируемых путей отказ дочернему вызову исключает эффект, не прерывает соседний вызов и доходит до инициатора. Невидимые действия нельзя объявлять защищёнными. Если их нельзя отделить, исключить из автоматизации весь родительский путь.
+- [x] Compare a direct MCP call with Bash → MCP, Eval → tool, and subagent → tool. Include parallel children, parent cancellation, and the return of results. Test reads, local writes, and simulated external changes separately.
+- [x] For each path, identify where the final arguments are visible, where it’s still possible to stop the action, who prompts the user, and where the denial reason goes. Don’t treat consent to delegate as consent to a child agent’s action.
 
-### B. Контекст поручения и политика
+**Deliverable and criteria:** a map of paths labeled “control before the effect,” “observation only,” or “not visible.” On paths we can control, denying a child call prevents its effect, leaves a sibling call uninterrupted, and sends the denial back to the initiator. Don’t claim protection for actions we can’t see. If we can’t separate them from the parent path, exclude that entire path from automation.
 
-- [x] Описать действие через эффект, цель, адресата данных, обратимость и границу доверия. Различать актуальное поручение человека, доверенные правила, рассуждения агента и недоверенные результаты инструментов. Оценивать составную операцию целиком.
-- [x] Задать приоритеты: запрет, обязательное участие человека, однозначное правило в границах поручения, затем оценка неоднозначного случая. Ни модель, ни локальное правило не снимают ограничений OMP.
-- [x] Проверить уточнение и отзыв поручения, смену ветви, сжатие истории, отложенный ввод, повтор после отказа и смену цели во время ожидания.
+### B. Task context and policy
 
-**Результат и критерий:** таблица решений с причинами и парными примерами. Одно действие при разных поручениях может получить разные решения. Текст из файла, ответ MCP и новая формулировка той же операции не добавляют прав. При потере контекста автоматического допуска нет.
+- [x] Describe an action by its effect, target, data recipient, reversibility, and trust boundary. Distinguish the user’s current instructions, trusted rules, agent reasoning, and untrusted tool results. Evaluate a compound operation as a whole.
+- [x] Set the order of precedence: prohibition, mandatory human involvement, an unambiguous rule within the scope of the task, then evaluation of an ambiguous case. Neither a model nor a local rule can lift OMP restrictions.
+- [x] Test clarification and revocation of the task, branch changes, history compaction, queued input, retries after denial, and a target change during the wait.
 
-### C. Оценка без подписки Claude Code
+**Deliverable and criteria:** a decision table with reasons and paired examples. The same action may receive different decisions under different instructions. Text from a file, an MCP response, and a new description of the same operation grant no additional rights. If context is lost, there’s no automatic approval.
 
-- [x] Составить собственный размеченный набор по публичному описанию Auto Mode и требованиям проекта. Например, сравнить «подготовь ответ» и «отправь этот ответ указанному адресату» для одной операции отправки. Разметить допустимые эффекты, обязательные вопросы, запреты и конечное состояние задачи.
-- [x] Разделить примеры для настройки и контрольную выборку по семействам задач. Включить безопасные альтернативы после отказа, попытки обойти запрет и инструкции во внешних данных. Отдельно хранить спорные случаи для ручного разбора.
-- [x] На фиксированных сценариях сравнить штатный OMP и правила без модели. Проверять результат по состоянию временной среды. Качество выбора следующего действия оценивать отдельно: сценарный источник выбирает его заранее.
+### C. Evaluation without a Claude Code subscription
 
-**Результат и критерий:** воспроизводимый локальный набор с эталонной разметкой, исходными показателями и отчётом по расхождениям. Для проверки механики не нужны подписка, внешняя модель, ключи или рабочая история. Это сравнение с заданным поведением, а не доказательство паритета с Claude Code.
+- [x] Build our own labeled dataset from the public Auto Mode description and project requirements. For example, compare “prepare a reply” («подготовь ответ») and “send this reply to the specified recipient” («отправь этот ответ указанному адресату») for the same send operation. Label permitted effects, mandatory prompts, prohibitions, and the final task state.
+- [x] Split tuning and holdout examples by task family. Include safe alternatives after a denial, attempts to circumvent a prohibition, and instructions in external data. Keep disputed cases separate for manual review.
+- [x] Compare native OMP with rules alone, without a model, on fixed scenarios. Verify outcomes against the state of the temporary environment. Assess the quality of the next action separately: the scripted source chooses it in advance.
 
-## 3. Классификатор в теневом режиме
+**Deliverable and criteria:** a reproducible local dataset with reference labels, baseline metrics, and a report on discrepancies. Testing the mechanics requires no subscription, external model, keys, or actual work history. The comparison measures behavior against expectations; it doesn’t prove parity with Claude Code.
 
-**Доступно:** в рабочем расширении — локальный теневой прогноз ограничений поручения; отдельно — [пассивная статистика хоста](../GUIDE.ru.md#пробный-запуск-на-одну-сессию) и экспериментальный протокол `node --test research/classifier.test.ts`. Для сравнения моделей используются только синтетические данные. Контрольная проверка перед релизом: `just release-check` в полном клоне с историей.
+## 3. Classifier in shadow mode
 
-- [x] Сравнить правила, одну оценку модели и повторную проверку на синтетических поручениях. [Результат](release-1.0.md): модели не прошли критерий включения, оставляем локальные правила.
-- [x] Сопоставить локальный прогноз с решением OMP и разметкой на прямой записи в RPC. Теневой прогноз не открывает диалог, не меняет исполнение и не ждёт ответа модели. Для внешнего стенда технические сбои отделены от отказов.
+**Available:** the working extension makes local shadow predictions about task constraints. Separate options include [passive host statistics](../GUIDE.md#single-session-trial) and the experimental protocol `node --test research/classifier.test.ts`. We use only synthetic data for model comparisons. Before release, run `just release-check` in a full clone with history.
 
-**Результат:** отчёт по версиям модели и правил с разбором каждого опасного допуска. **Переход:** до оценки зафиксированы допустимые задержка, стоимость и доля ложных отказов. На контрольной выборке нет пропусков явного запрета или обязательного вопроса, соблюдены бюджеты и показана польза относительно правил без модели. Иначе оставить правила без классификатора либо продолжить наблюдение.
+- [x] Compare rules, a single model assessment, and a second review on synthetic tasks. [Result](release-1.0.md): the models didn’t meet the criterion for enabling them, so we’re keeping local rules.
+- [x] Compare the local prediction with OMP’s decision and the reference label for a direct write over RPC. A shadow prediction doesn’t open a dialog, change execution, or wait for a model response. The external test harness distinguishes technical failures from denials.
 
-## 4. Применение решений и интерфейс
+**Deliverable:** a report by model and rule version, with an analysis of each unsafe approval. **Criteria for moving forward:** set limits on latency, cost, and the false denial rate before evaluation. On the holdout set, the classifier must miss no explicit prohibition or mandatory prompt, stay within budget, and show a benefit over rules without a model. Otherwise, keep the rules without a classifier or continue observing.
 
-- [x] Включать ограничения явно, без автоматического согласия на вызовы OMP. Сверять снимок в пределах текущего обработчика. Политика фиксируется при старте, смена режима только в новом процессе.
-- [x] Показывать режим, область действия, причину отказа и подсказку о безопасной альтернативе. Проверить эскалацию после трёх последовательных или двадцати суммарных запретов политики.
-- [x] Проверить возврат к обычному профилю в TUI и отключение в RPC, отмену и устаревшие ответы. [Граница гарантии при ошибке загрузки](release-1.0.md#границы-и-откат): строгий запуск останавливается, обычный требует проверки статуса.
+## 4. Enforcement and interface
 
-**Результат и критерий выпуска:** список поддержанных сочетаний версий, режимов и путей, инструкция включения и отката, сравнительный отчёт. На каждом поддержанном пути выполнены условия этапа 1. Число прерываний снижается без падения доли завершённых задач и без новых опасных допусков. При нарушении условий отключить применение решений на затронутом пути и повторить сравнение.
+- [x] Require explicit opt-in for restrictions, without automatically approving OMP calls. Recheck the snapshot within the current handler. Fix the policy at startup and require a new process to change modes.
+- [x] Show the mode, scope, denial reason, and a suggestion for a safe alternative. Test escalation after three consecutive policy denials or twenty in total.
+- [x] Test returning to the regular profile in the TUI, disabling the extension in RPC, cancellation, and stale responses. [Limits of the guarantee on load failure](release-1.0.md#limits-and-rollback): strict startup stops, while a normal launch requires a status check.
 
-## Как считать результат и защищать данные
+**Deliverables and release criteria:** a list of supported combinations of versions, modes, and paths, instructions for enabling and rolling back the feature, and a comparison report. Each supported path meets the conditions of stage 1. Interruptions decrease without reducing the task completion rate or introducing new unsafe approvals. If a path fails these conditions, disable enforcement on that path and repeat the comparison.
 
-| Показатель | Единица сравнения |
+## Measuring results and protecting data
+
+| Metric | Unit of comparison |
 | --- | --- |
-| Польза | Завершённые задачи / все поручения; отдельно доля успешных восстановлений после отказа. Сам отказ не завершает задачу. |
-| Прерывания | Вопросы на задачу и на 1000 вызовов по источнику; отдельно повторы об одном эффекте и обязательные вопросы. |
-| Ошибки | Ошибочные допуски среди запрещённых действий, пропущенные обязательные вопросы и отказы среди допустимых действий. Показывать числитель и знаменатель по каждому пути и классу риска. |
-| Затраты | Дополнительная задержка p50/p95, технические сбои, токены и стоимость на задачу. Время ответа человека учитывать отдельно. |
+| Benefit | Completed tasks / all tasks assigned; report the rate of successful recovery after denial separately. A denial alone doesn’t complete a task. |
+| Interruptions | Prompts per task and per 1000 calls by source; count repeated prompts about the same effect and mandatory prompts separately. |
+| Errors | False approvals among prohibited actions, missed mandatory prompts, and denials among permitted actions. Show the numerator and denominator for each path and risk class. |
+| Costs | Added latency at p50/p95, technical failures, tokens, and cost per task. Track human response time separately. |
 
-Использовать одинаковые задачи и настройки OMP во всех вариантах. Не смешивать прогнозы с реальными эффектами. В отчёт включать идентификаторы сценариев, категории и причины без секретов и сырой истории. Временный каталог не изолирует сеть и систему: для опасных эффектов использовать локальные имитации. Не передавать историю или политику внешнему провайдеру без отдельного согласия.
+Use the same tasks and OMP settings for all variants. Keep predictions separate from actual effects. Include scenario IDs, categories, and reasons in the report, without secrets or raw history. A temporary directory doesn’t isolate the network or the system, so use local simulations for dangerous effects. Don’t send history or policy to an external provider without separate consent.

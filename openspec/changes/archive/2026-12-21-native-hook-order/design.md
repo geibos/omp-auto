@@ -1,11 +1,11 @@
 ## Context
 
-Одна и та же модель на loopback и отдельный временный профиль на запуск. Вызовы синтетические, без доступа к истории.
+Use the same model on loopback and a separate temporary profile for each run. Calls are synthetic and have no access to history.
 
 ## Decisions
 
-Проверять события вместе с эффектами и результатом, а не по тексту диалога. Уведомление о запросе согласия и обычный tool_call — разные точки исполнения. Проверять загрузку на ошибке внутри существующего файла, а не на отсутствии файла.
+Check events against effects and the result rather than relying on dialog text. The approval request notification and a regular tool_call occur at different points in execution. Test loading with an error inside an existing file rather than a missing file.
 
 ## Risks / Trade-offs
 
-Наблюдение отмены диалога не гарантирует отмену произвольного инструмента. Строгая загрузка отдельного модуля не доказывает совместимость со всеми установленными расширениями. Тест TUI зависит от терминального окружения.
+Observing dialog cancellation does not guarantee that an arbitrary tool will stop. Strict loading of a single module does not prove compatibility with all installed extensions. The TUI test depends on the terminal environment.

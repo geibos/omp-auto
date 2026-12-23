@@ -1,7 +1,7 @@
 ## Decisions
 
-Запускать установленный OMP напрямую через RPC с `--no-session`, чистым рабочим каталогом и явным списком расширений. Не подменять основной процесс и не перезагружать его код. Использовать штатные учётные данные выбранного провайдера. Проверять рукопожатие расширения до передачи единственной команды. Не выводить поток RPC, ошибки провайдера или произвольный текст модели.
+Run the installed OMP directly through RPC with `--no-session`, a clean working directory and an explicit list of extensions. Do not replace the main process or reload its code. Use the selected provider’s standard credentials. Verify the extension handshake before sending the single command. Do not print the RPC stream, provider errors or arbitrary model text.
 
 ## Risks / Trade-offs
 
-Не использовать эту схему для автоматического допуска. Живой вызов расходует квоту. Встроенные повторные запросы транспорта не полностью контролируются стендом. Проверка модели не аттестует фактический внешний маршрут. Тесты используют только временный профиль с loopback.
+Do not use this setup for automatic approval. A live call consumes quota. The benchmark cannot fully control the transport’s built-in retries. Checking the model does not certify the actual external route. Tests use only a temporary profile with loopback.

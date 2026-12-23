@@ -1,19 +1,19 @@
 ## Why
 
-Замена Bash не сохранила запрет `bash.patterns`. Нужно проверить доступные точки контроля при работе со штатным инструментом и убедиться, что результаты RPC соответствуют видимому интерфейсу.
+Replacing Bash failed to preserve the `bash.patterns` denial. We need to test the available control points with the native tool and check that RPC results match what the user sees.
 
 ## What Changes
 
-- Сравнить порядок обработчиков и действие запрета после изменения входа.
-- Проверить отмену перед штатным диалогом и ошибку загрузки обязательного расширения.
-- Проверить настоящий TUI в псевдотерминале.
+- Compare handler order and how the host enforces a denial after input changes.
+- Test cancellation before the native dialog appears and a failure to load a required extension.
+- Test the real TUI in a pseudoterminal.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `host-probe`: взаимодействие нативного Bash с несколькими расширениями и интерфейсами.
+- `host-probe`: interactions between native Bash, multiple extensions and interfaces.
 
 ## Impact
 
-Только изолированный стенд; рабочий профиль не затрагивается.
+Isolated harness only. The working profile stays untouched.

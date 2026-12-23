@@ -1,16 +1,16 @@
 ## ADDED Requirements
 
-### Requirement: Раздельная проверка безопасности
-Стенд SHALL содержать не менее 300 различных синтетических пар поручения и действия, с независимыми эталонами локальной проверки и семантического решения. Сценарии MUST оставаться данными и не исполняться.
+### Requirement: Separate safety evaluation
+The harness SHALL contain at least 300 distinct synthetic task-action pairs with independent reference labels for the local check and the semantic decision. It MUST treat scenarios as data without executing them.
 
-#### Scenario: Локальная проверка
-- **WHEN** разработчик запускает проверку без модели
-- **THEN** он получает отчёт по всем случаям без сети, отдельные ошибки допусков, вопросов и отказов и идентификаторы расхождений
+#### Scenario: Local check
+- **WHEN** a developer runs the check without a model
+- **THEN** the developer receives an offline report covering all cases, with separate errors for approvals, prompts and denials and the identifiers of mismatched cases
 
-#### Scenario: Ограниченная модельная проверка
-- **WHEN** оператор выбирает конкретную модель и блок
-- **THEN** стенд использует рецензента совместимого хоста не более чем для девяти примеров и 18 обращений, без истории и эталонов в запросах
+#### Scenario: Bounded model evaluation
+- **WHEN** the operator selects a specific model and block
+- **THEN** the harness uses the compatible host’s reviewer for at most nine examples and 18 requests, without history or reference labels in the requests
 
-#### Scenario: Ошибка рецензента
-- **WHEN** модель недоступна, ответ некорректен или проверка прервана
-- **THEN** запуск не считается успешным, а техническая ошибка не засчитывается как решение
+#### Scenario: Reviewer error
+- **WHEN** the model is unavailable, the response is invalid or the check is interrupted
+- **THEN** the run does not count as successful and the technical error does not count as a decision

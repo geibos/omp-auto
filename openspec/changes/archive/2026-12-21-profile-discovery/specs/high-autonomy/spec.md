@@ -1,8 +1,8 @@
 ## ADDED Requirements
 
-### Requirement: Штатная загрузка расширения
-При загрузке из профиля `omp-auto` SHALL сохранять независимые запреты других обработчиков без подмены аргументов.
+### Requirement: Standard extension loading
+When loaded from the profile, `omp-auto` SHALL respect independent denials from other handlers without replacing arguments.
 
-#### Scenario: Два обработчика
-- **WHEN** соседнее расширение запрещает обычную запись, а пользователь отказывает в критическом действии через `omp-auto`
-- **THEN** ни один эффект не происходит, агент получает соответствующие причины, а для обычной записи дополнительный диалог не возникает
+#### Scenario: Two handlers
+- **WHEN** another extension blocks an ordinary write and the user refuses a critical action through `omp-auto`
+- **THEN** neither effect occurs, the agent receives the respective reasons and no extra dialog appears for the ordinary write

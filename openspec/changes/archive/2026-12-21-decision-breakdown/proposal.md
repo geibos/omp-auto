@@ -1,12 +1,12 @@
 ## Why
-Три счётчика не показывают, из-за чего расширение отвлекает оператора и когда оно останавливает вызов без диалога.
+Three counters do not show why the extension interrupts the operator or when it stops a call without a dialog.
 
 ## What Changes
-Расширить `/omp-auto` сессионными агрегатами без записи аргументов.
+Add session aggregates to `/omp-auto` without recording arguments.
 
 ## Capabilities
 ### Modified Capabilities
-- `high-autonomy`: измерение частоты запросов и причин.
+- `high-autonomy`: measurement of prompt frequency and reasons.
 
 ## Impact
-Только сводка расширения, без изменения решений.
+Only the extension summary changes. Decisions stay the same.

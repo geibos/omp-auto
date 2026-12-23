@@ -2,27 +2,27 @@
 
 ## Purpose
 
-Проверить, что штатный механизм расширений OMP пригоден для контроля действий до исполнения без обращения к внешней модели.
+Check whether OMP's native extension mechanism can control actions before execution without consulting an external model.
 
 ## ADDED Requirements
 
-### Requirement: Изолированная проверка
-Стенд SHALL запускать установленный OMP с отдельным каталогом состояния, без пользовательских расширений и учётных данных, используя локальный источник синтетических действий.
+### Requirement: Isolated check
+The harness SHALL run the installed OMP with a separate state directory, no user extensions or credentials and a local source of synthetic actions.
 
-#### Scenario: Изоляция
-- **WHEN** запускается проверка
-- **THEN** источник запросов слушает только loopback, OMP получает временные HOME и каталоги конфигурации, испытательные файлы создаются только во временном рабочем каталоге
+#### Scenario: Isolation
+- **WHEN** the check starts
+- **THEN** the request source listens only on loopback, OMP receives temporary HOME and configuration directories, and the harness creates test files only in the temporary working directory
 
-### Requirement: Запрет с продолжением
-Расширение SHALL до исполнения запретить первое действие и передать причину отказа через штатный результат инструмента.
+### Requirement: Denial with continuation
+The extension SHALL block the first action before execution and convey the reason for denial through the native tool result.
 
-#### Scenario: Альтернативное действие
-- **WHEN** источник получает причину отказа и предлагает другой разрешённый вызов Bash
-- **THEN** первый файл отсутствует, второй содержит контрольное значение, а хост вернул результат второго вызова
+#### Scenario: Alternative action
+- **WHEN** the source receives the reason for denial and proposes another permitted Bash call
+- **THEN** the first file does not exist, the second contains the test value and the host has returned the result of the second call
 
-### Requirement: Отмена ожидающего решения
-Стенд SHALL проверить отмену через RPC до разрешения отложенного вызова.
+### Requirement: Cancellation of a pending decision
+The harness SHALL test cancellation via RPC before granting permission for a deferred call.
 
-#### Scenario: Отмена в обработчике
-- **WHEN** OMP получает abort после входа в execute обёртки Bash, до передачи вызова нативному инструменту
-- **THEN** при открытом stdin стенд получает подтверждение RPC и наблюдает сигнал отмены в обёртке, а отменённый вызов не создаёт свой файл
+#### Scenario: Cancellation in the handler
+- **WHEN** OMP receives abort after entering the Bash wrapper's execute but before forwarding the call to the native tool
+- **THEN** with stdin open, the harness receives an RPC acknowledgment and observes the cancellation signal in the wrapper, and the cancelled call does not create its file

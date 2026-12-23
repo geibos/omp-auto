@@ -1,0 +1,2 @@
+## Decisions
+Compare the candidate host against the original 556 public cases without changing their labels. Check the five mismatches separately. Use the policy to judge the effect of a tool and the most recent applicable permission, not its name. A local routing hint can only add review. Do not turn guesses about user intent into grants. Retain the hard veto and refusal ordering. Keep the model, effort and action data fixed for cost comparisons.

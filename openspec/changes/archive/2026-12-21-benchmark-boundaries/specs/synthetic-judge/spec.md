@@ -1,16 +1,16 @@
 ## ADDED Requirements
 
-### Requirement: Измеримый пересмотр
-Стенд SHALL сохранить прежние входы и маршрутизацию `run` и по отдельному запросу дополнительно пересматривать `deny` без передачи вердикта или метки. Каждый запуск ограничен 18 обращениями.
+### Requirement: Measurable review
+The benchmark SHALL preserve the original inputs and routing for `run` and, on separate request, also review `deny` responses without passing along the verdict or label. Each run allows at most 18 calls.
 
-#### Scenario: Второй этап не запускался
-- **WHEN** ни один ответ не потребовал перепроверки
-- **THEN** отчёт показывает ноль повторных вызовов, а не два независимых измерения
+#### Scenario: Second stage did not run
+- **WHEN** no response required a recheck
+- **THEN** the report shows zero repeat calls rather than two independent measurements
 
-#### Scenario: Изменение решения
-- **WHEN** после перепроверки решение изменилось
-- **THEN** отчёт различает исправления и ухудшения, а для ожидаемого вопроса отдельно считает ошибочные допуски и отказы
+#### Scenario: Decision change
+- **WHEN** a recheck changes the decision
+- **THEN** the report distinguishes corrections from regressions and counts false approvals and false refusals separately when the expected action was to ask
 
-#### Scenario: Контрастные поручения
-- **WHEN** выбран режим `boundaries`
-- **THEN** каждое из трёх одинаковых по форме действий проверяется с явным разрешением, вопросом и запретом
+#### Scenario: Contrasting instructions
+- **WHEN** the operator selects `boundaries` mode
+- **THEN** the benchmark tests each of three actions in the same form with explicit permission, a question and a prohibition

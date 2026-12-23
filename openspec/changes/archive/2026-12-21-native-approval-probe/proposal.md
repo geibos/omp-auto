@@ -1,22 +1,22 @@
 ## Why
 
-Для автономного режима важно отличать штатный запрос пользователя от повторного вопроса расширения. Рабочий язык — TypeScript, без дополнительного ABI и сборки Rust.
+Autonomous mode needs to distinguish the host's native prompt from a second prompt by an extension. We use TypeScript, with no additional ABI or Rust build.
 
 ## What Changes
 
-- Сохранить сценарии первого стенда на TypeScript и проверить реальный интерактивный RPC без внешней модели.
-- Сравнить чистый хост, наблюдатель и замену Bash на одном наборе вызовов.
+- Preserve the original harness scenarios in TypeScript and test real interactive RPC without an external model.
+- Compare the unmodified host, an observer and a Bash replacement on the same set of calls.
 
 ## Capabilities
 
 ### New Capabilities
 
-Нет.
+None.
 
 ### Modified Capabilities
 
-- `host-probe`: проверка штатного диалога и правил Bash.
+- `host-probe`: test the native dialog and Bash rules.
 
 ## Impact
 
-Только локальный стенд. Установка плагина и изменение профиля исключены.
+Local harness only. Do not install the plugin or change the profile.

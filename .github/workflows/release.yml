@@ -28,7 +28,7 @@ jobs:
           if (process.env.GITHUB_REF_TYPE === 'tag') assert.equal(process.env.GITHUB_REF_NAME, `v${pkg.version}`);
           JS
           npm pack --ignore-scripts
-          tar tzf omp-auto-*.tgz | sort | diff - <(printf '%s\n' package/{LICENSE,README.md,package.json,src/auto.ts,src/critical.ts,src/intent.ts,src/language.ts,src/rules.ts})
+          tar tzf omp-auto-*.tgz | sort | diff - <(printf '%s\n' package/{LICENSE,README.md,README.ru.md,package.json,src/auto.ts,src/critical.ts,src/intent.ts,src/language.ts,src/rules.ts})
       - uses: actions/upload-artifact@v4
         with:
           name: package

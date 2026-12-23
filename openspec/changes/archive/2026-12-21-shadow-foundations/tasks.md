@@ -1,10 +1,10 @@
-## 1. Границы
+## 1. Boundaries
 
-- [x] 1.1 Сопоставить MCP и вложенные действия.
-- [x] 1.2 Описать поведение субагентов и отмены.
+- [x] 1.1 Compare MCP and nested actions.
+- [x] 1.2 Document subagent behavior and cancellation.
 
-## 2. Контракт
+## 2. Contract
 
-- [x] 2.1 Описать угрозы и приоритеты, проверить отзыв полномочий.
-- [x] 2.2 Проверить синтетические пары поручений и вычисление метрик без применения прогноза.
-- [x] 2.3 Обновить карту проверенных маршрутов и ограничения.
+- [x] 2.1 Describe threats and priorities, and test revocation of authority.
+- [x] 2.2 Test synthetic pairs of user instructions and metric calculations without applying predictions.
+- [x] 2.3 Update the map of verified paths and the limitations.

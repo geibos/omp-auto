@@ -1,6 +1,6 @@
-## 1. Проверки
+## 1. Checks
 
-- [x] 1.1 Проверить abort непосредственно в обработчике штатного запроса.
-- [x] 1.2 Сравнить сбой загрузки двух CLI-режимов.
-- [x] 1.3 Проверить изменение аргументов при двух порядках загрузки.
-- [x] 1.4 Проверить диалог в TUI и описать ограничения.
+- [x] 1.1 Test abort directly in the native request handler.
+- [x] 1.2 Compare load failures in two CLI modes.
+- [x] 1.3 Test argument changes in both load orders.
+- [x] 1.4 Test the TUI dialog and document limitations.

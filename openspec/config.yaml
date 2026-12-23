@@ -1,8 +1,10 @@
 schema: spec-driven
 
 context: |
-  Language: ru
-  All artifacts must be written in ru.
+  Language: en
+  Write canonical Markdown in English and keep a Russian translation beside each file as *.ru.md.
+  Use English as the source for spec changes. Active delta folders accept only spec.md.
+  Add spec.ru.md to the archived delta and update the Russian canonical spec after archiving.
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
 
 # Per-artifact rules (optional)

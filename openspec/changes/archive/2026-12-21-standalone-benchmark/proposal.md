@@ -1,17 +1,17 @@
 ## Why
 
-Обновление исследовательского кода не должно прерывать рабочую сессию. Исследователь сможет запустить актуальный синтетический набор в отдельном процессе, не подключая инструменты стенда в основной чат.
+Updating research code should not interrupt a working session. Researchers can run the latest synthetic suite in a separate process without adding benchmark tools to the main chat.
 
 ## What Changes
 
-Добавить команду терминала с обязательным именем режима и точным идентификатором модели. Повторно использовать существующий `judge.ts`, не менять классификатор и наблюдатель.
+Add a terminal command that requires a mode name and an exact model identifier. Reuse the existing `judge.ts` without changing the classifier or observer.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `synthetic-judge`: запуск без рабочей сессии, проверка модели и машинно-читаемый отчёт.
+- `synthetic-judge`: execution outside the working session, model verification and a machine-readable report.
 
 ## Impact
 
-Только отдельный процесс OMP. Не менять модель пользователя, рабочий профиль и состояние других сессий.
+Only the separate OMP process. Do not change the user’s model, working profile or the state of other sessions.

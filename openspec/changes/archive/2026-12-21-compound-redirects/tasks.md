@@ -1,3 +1,3 @@
-## 1. Перенаправления
-- [x] 1.1 Проверить составные вызовы и длинные входы на сгенерированных данных.
-- [x] 1.2 Исправить разбор и проверить существующие сценарии.
+## 1. Redirections
+- [x] 1.1 Test compound calls and long inputs with generated data.
+- [x] 1.2 Fix parsing and check existing scenarios.

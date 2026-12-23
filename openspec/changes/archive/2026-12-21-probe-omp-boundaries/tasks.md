@@ -1,10 +1,10 @@
-## 1. Изолированный стенд
+## 1. Isolated harness
 
-- [x] 1.1 Подготовить локальный источник синтетических запросов и отдельный процесс OMP.
-- [x] 1.2 Проверить загрузку Rust/WASM без импортов и безопасное поведение при неизвестном ответе.
+- [x] 1.1 Set up a local source of synthetic requests and a separate OMP process.
+- [x] 1.2 Test loading Rust/WASM without imports and safe handling of an unknown response.
 
-## 2. Наблюдаемое поведение
+## 2. Observable behavior
 
-- [x] 2.1 Подтвердить отказ до исполнения и продолжение с другим вызовом.
-- [x] 2.2 Подтвердить отсутствие побочного эффекта после отмены ожидающего вызова.
-- [x] 2.3 Описать проверенные свойства, ограничения и следующие эксперименты.
+- [x] 2.1 Confirm denial before execution and continuation with another call.
+- [x] 2.2 Confirm that cancelling a pending call leaves no side effect.
+- [x] 2.3 Document the verified properties, limitations and next experiments.

@@ -1,81 +1,87 @@
-# Архитектура omp-auto
+# omp-auto architecture
 
-Обновлено: 2026-12-21. Статус: исследование. [План разработки](roadmap.md) · [Требования OpenSpec](../openspec/)
+[Русский](architecture.ru.md)
 
-Целевая платформа: только OMP. Пишем независимое расширение на TypeScript поверх публичных интерфейсов хоста. Код и тексты правил Smart Approve не переносим. Перед включением сторонних материалов в дистрибутив проверяем лицензию и сохраняем необходимые уведомления.
+Updated: 2026-12-21. Status: research. [Development roadmap](roadmap.md) · [OpenSpec requirements](../openspec/)
 
-## ADR 004. Отдельный режим `critical only`
+Target platform: OMP only. We’re building an independent TypeScript extension on the host’s public interfaces. We don’t reuse Smart Approve code or rule text. Before distributing third-party material, we check its license and retain the required notices.
 
-Для ежедневной работы владелец выбрал автономность ценой неполного распознавания рисков. Это отдельный режим, не выпуск контекстного Auto и не механизм подтверждения от имени пользователя. Штатный `omp` обнаруживает расширение в профиле рядом с другими обработчиками. Проверяем независимые запреты, но не гарантируем контроль подменённого ввода (ADR 001). Для изоляции `bin/omp-auto` требует единственное доверенное расширение.
+## Review cost and provenance
 
-`src/auto.ts` применяет локальную эвристику `src/critical.ts` в `tool_call`. Обычный вызов продолжает штатную проверку без рекомендаций расширения. Для критического нужен разовый положительный ответ; он не отменяет последующее решение хоста. Граница применимости — видимые аргументы. Теневой классификатор и его экспериментальные бюджеты к этому режиму не относятся.
+[Smart Approve 4.1](https://github.com/mentalfl0w/smart-approve/blob/ce2df3b43e00efdbfeef02ae9392373509851b4b/src/models/context.ts#L56-L105) uses a compact history of user requests and selected assistant proposals. We use it as a comparison, not as a source of code or prompt text. Our host keeps the provenance of tool results, files and delegated work. Shortening the fixed policy is a separate choice from discarding evidence. The [2.0 release notes](release-2.0.md) credit the host and policy sources.
 
-## ADR 001. Владелец исполнения — OMP
+## ADR 004. A separate `critical only` mode
 
-У расширения нет собственного shell, механизма запуска субагентов, хранилища ключей и очереди пользовательских подтверждений. Когда возможно, наблюдаем или ограничиваем штатную операцию. Никогда не отвечаем автоматически на обязательный запрос хоста. Решение расширения не отменяет запрета хоста. Не разделяем составную команду на несколько исполняемых вызовов.
+For daily use, the owner chose autonomy at the cost of missing some risks. This mode is separate from the contextual Auto release and does not approve actions on the user’s behalf. A standard `omp` launch discovers the extension in the profile alongside other handlers. We check that independent denials work, but we can’t guarantee control over input that another handler replaces (ADR 001). For isolation, `bin/omp-auto` requires a single trusted extension.
 
-Первым делом сравниваем штатный Bash и варианты перехвата. Один вопрос может возникнуть при входе в обёртку, второй при передаче операции в Bash. Это риск, который нужно проверить отдельно в RPC и TUI. Два самостоятельных действия внутри одного поручения могут требовать разных подтверждений.
+`src/auto.ts` applies the local heuristic from `src/critical.ts` in `tool_call`. An ordinary call proceeds through the standard checks without a recommendation from the extension. A critical call requires a one-time affirmative response, which does not override the host’s subsequent decision. The check covers only visible arguments. The shadow classifier and its experimental budgets do not apply to this mode.
 
-| Задача | Механизм OMP для проверки | Что нужно установить |
+## ADR 001. OMP owns execution
+
+The extension has no shell, subagent launcher, key store, or user approval queue of its own. Where possible, we observe or restrict the native operation. We never answer a mandatory host prompt automatically. The extension cannot override a host denial. We don’t split a compound command into separate executable calls.
+
+First we compare native Bash with the available interception options. The user may see one prompt on entry to a wrapper and another when the wrapper passes the operation to Bash. We need to check this risk separately in RPC and the TUI. Two distinct actions within a single task may require different approvals.
+
+| Task | OMP mechanism to test | What to establish |
 | --- | --- | --- |
-| Подтверждения | Штатные решения OMP, события `tool_approval_requested` и `tool_approval_resolved`, если доступны | Кто запрашивает согласие, что видит пользователь, нет ли пропуска или повтора обязательного вопроса |
-| Запрет до исполнения | `tool_call` с причиной | Порядок нескольких обработчиков и изменения аргументов |
-| Асинхронное ожидание перед Bash | `execute`, его `AbortSignal` и `ctx.invokeTool` | Сохранение штатных ограничений, включая `bash.patterns`, при смене рабочего каталога и гонках |
-| История и границы задачи | События ввода, активная ветвь сессии, `ctx.agent` | Переключение ветви, сжатие истории, отложенный ввод и параллельные задачи |
-| Вложенные действия | `tool_call`, `tool_result`, идентификаторы вызовов, `before_subagent_spawn` | Где можно остановить конечный эффект в Bash → MCP, Eval → инструмент и субагент → инструмент |
-| Модели | Реестр, роли, штатный транспорт и отмена OMP | Совместимость провайдера со структурированным ответом, задержка и стоимость |
+| Approvals | Native OMP decisions and the `tool_approval_requested` and `tool_approval_resolved` events, if available | Who requests consent, what the user sees, and whether a mandatory prompt ever disappears or appears twice |
+| Blocking before execution | `tool_call` with a reason | The order of multiple handlers and how arguments change |
+| Asynchronous wait before Bash | `execute`, its `AbortSignal`, and `ctx.invokeTool` | Whether native restrictions, including `bash.patterns`, hold when the working directory changes or operations race |
+| History and task boundaries | Input events, the active session branch, `ctx.agent` | What happens on branch switches, history compaction, queued input, and concurrent tasks |
+| Nested actions | `tool_call`, `tool_result`, call IDs, `before_subagent_spawn` | Where we can still prevent the final effect on the Bash → MCP, Eval → tool, and subagent → tool paths |
+| Models | OMP’s registry, roles, native transport, and cancellation | Provider support for structured responses, latency, and cost |
 
-Не запрашивать разрешения по совпадению текста отрисованного диалога. Если обязательный запрос OMP блокирует задуманный UX, описать пробел в API хоста, а не отключать защиту. Обёртка стенда с `approval: exec` сама по себе не доказывает сохранение нативных проверок Bash. До проверки этого свойства не использовать её для реальных задач.
+Don’t request permission based on a text match against a rendered dialog. If a mandatory OMP prompt prevents the intended user experience, document the gap in the host API rather than disabling the safeguard. The test harness wrapper’s `approval: exec` setting alone does not prove that it preserves native Bash checks. Don’t use the wrapper for real tasks until we verify that it does.
 
-### Решение по результатам RPC на OMP 19.7.1
+### Decision based on RPC results on OMP 19.7.1
 
-Оставляем штатный Bash. Используем `tool_approval_requested` и `tool_approval_resolved` для наблюдения, не для автоматического ответа вместо пользователя. В [сравнении трёх режимов](../GUIDE.ru.md#нативные-подтверждения) наблюдатель сохранил явный запрет `bash.patterns`. Замена Bash с `approval: exec` превратила запрет в вопрос. `getAllTools()` предоставляет схему и описание, но не функцию разрешений нативного Bash. Делегирование через `ctx.invokeTool` не проводит повторной проверки. Копировать встроенный распознаватель не будем.
+We’re keeping native Bash. We use `tool_approval_requested` and `tool_approval_resolved` to observe approvals, never to answer for the user. In the [three-mode comparison](../GUIDE.md#native-approvals), the observer preserved an explicit `bash.patterns` denial. Replacing Bash with a tool that used `approval: exec` turned the denial into a prompt. `getAllTools()` exposes the schema and description but not the native Bash permission function. Delegating through `ctx.invokeTool` does not repeat the check. We won’t copy the built-in recognizer.
 
-В `always-ask` обработчик `tool_approval_requested` получил действующий сигнал отмены. При RPC `abort` во время ожидания штатный диалог не открылся, команда не выполнилась. В TUI наблюдатель получил тот же идентификатор запроса при отказе через Esc, что и при открытии. Это доказательство для пути с запросом, а не для всех инструментов.
+In `always-ask`, the `tool_approval_requested` handler received a working cancellation signal. When we sent RPC `abort` during the wait, the native dialog never opened and the command didn’t run. In the TUI, the observer saw the same request ID when the user pressed Esc to deny the request as when the dialog opened. This evidence covers the path with a prompt, not all tools.
 
-Оба порядка загрузки `tool_call` дали одно наблюдение: оба обработчика видели исходный ввод, но хост применил `bash.patterns` к заменённому. `tool_execution_start` показал замену даже при запрете: это не доказательство исполнения. Перестановка расширений не решает проблему. Не разрешаем действие по одному `tool_call` или отрисованному тексту. До доказательства доступности окончательных аргументов и их привязки к решению работаем пассивно.
+We observed the same behavior in both `tool_call` load orders: both handlers saw the original input, but the host applied `bash.patterns` to the replacement. `tool_execution_start` showed the replacement even when the host denied the call, so the event does not prove execution. Reordering extensions doesn’t solve the problem. We don’t authorize an action based on `tool_call` alone or on rendered text. We’ll keep observing without intervening until we can establish that the final arguments are available and that the decision applies to those arguments.
 
-Для выделенного стенда `--trusted-extension` останавливает старт при ошибке фабрики, обычный `--extension` нет. Перед применением в рабочем профиле надо проверить совместимость строгого списка с остальными расширениями.
+In the dedicated test environment, `--trusted-extension` stops startup if the factory fails; ordinary `--extension` does not. Before using a strict list in the working profile, we need to check compatibility with the other extensions.
 
-### Недостающая проверка перед исполнением Bash
+### Missing check before Bash execution
 
-В `research/order.test.ts` на OMP 19.7.1 оба порядка загрузки дали один результат: наблюдатель в `tool_call` видел исходный `printf`, а после замены на `touch restricted.txt` точное правило `allow` пропустило вызов без запроса. Появился только изменённый файл. Для замены на `printf restricted > restricted.txt` даже точное `allow` в `always-ask` оставило вопрос; отказ не создал файла. При явном запрете не было ни файла, ни вопроса.
+In `research/order.test.ts` on OMP 19.7.1, both load orders produced the same result. The `tool_call` observer saw the original `printf`, but after another handler replaced it with `touch restricted.txt`, an exact `allow` rule let the call through without a prompt. Only the file from the replacement command appeared. When the replacement was `printf restricted > restricted.txt`, even an exact `allow` in `always-ask` still produced a prompt. Denying the request left no file. An explicit denial produced neither a file nor a prompt.
 
-Расширение и RPC видят замену в `tool_execution_start` во всех этих случаях. Это событие не имеет результата для блокировки. Поэтому в тени связываем наблюдения по идентификатору вызова, но не считаем прогноз по исходному вводу решением для замены.
+In all these cases, the extension and RPC see the replacement in `tool_execution_start`. The event has no return value that can block execution. In shadow mode, we therefore correlate observations by call ID but don’t treat a prediction for the original input as a decision for its replacement.
 
-Для управления нужен контракт хоста: после всех замен, до передачи инструменту, в том числе на пути без диалога, предоставить неизменяемые аргументы, фактический каталог, идентификатор вызова и сигнал отмены. Проверка может остановить действие с причиной, но не снять запрет или обязательный вопрос. Если ввод изменился во время ожидания, старое решение неприменимо. До появления такого контракта Bash оставляем под штатным управлением.
+Enforcement requires a host contract: after all replacements and before handing the call to the tool, including on paths without a dialog, the host must provide immutable arguments, the actual working directory, a call ID, and a cancellation signal. The check may stop the action with a reason but cannot lift a denial or waive a mandatory prompt. If input changes during the wait, the old decision no longer applies. Until the host provides this contract, we’ll leave Bash under native control.
 
-### Что подтверждает запрос согласия
+### What an approval request confirms
 
-При замене аргументов обе последовательности обработчиков дали один вопрос по изменённой команде. Поле `prompt.shellCommand` содержало эту команду. Оно предназначено для отображения и может быть очищено от чувствительных данных. Не используем его как точное представление ввода. Если запрос не нужен, события согласия не будет вовсе.
+When a handler replaced the arguments, both handler orders produced one prompt for the modified command. The `prompt.shellCommand` field contained that command. The field is for display and may omit sensitive data. We don’t use it as an exact representation of the input. If the host doesn’t need to ask, there’s no approval event at all.
 
-## ADR 003. Правила отдельно от инструмента
+## ADR 003. Keep rules separate from the tool
 
-[Прогноз](../src/policy.ts) принимает размеченные факты о поручении и всех эффектах вызова. Он не получает доступ к инструменту, не отвечает на диалог и не интерпретирует слова агента как согласие. [Модель угроз](threat-model.md) определяет, почему нельзя использовать прогноз для исполнения до проверки источника и актуальности данных. [Стенд оценки](evaluation.md) сравнивает прогноз, штатные эффекты и разметку раздельно.
+The [predictor](../src/policy.ts) takes labeled facts about the task and all effects of the call. It has no access to the tool, doesn’t answer dialogs, and doesn’t interpret the agent’s words as consent. The [threat model](threat-model.md) explains why we can’t use a prediction to control execution until we verify where the data came from and whether it’s current. The [evaluation harness](evaluation.md) compares predictions, native effects, and labels separately.
 
-Маршруты с [MCP](mcp-paths.md) проверяем по конечному `tools/call`, а не только по результату родителя. Успешное создание фонового задания не означает успешное завершение. Контроль каждого дочернего действия нужен независимо от выбора родителя. Не применять автоматические решения к `task`: остановка родительского хода не является доказательством остановки фоновых детей.
+We check [MCP](mcp-paths.md) paths at the final `tools/call`, not just through the parent’s result. Successfully creating a background job doesn’t mean it finished successfully. Each child action needs its own check regardless of the parent’s choice. Don’t apply automated decisions to `task`: stopping the parent turn doesn’t prove that background children stopped.
 
-## ADR 002. Только TypeScript
+## ADR 002. TypeScript only
 
-Расширение, правила и испытательный стенд пишем на TypeScript. Адаптер OMP получает контекст и сигналы отмены, передаёт результат хосту. Логику оценки отделяем от вызова инструментов: на входе снимок поручения и действия, на выходе решение с причиной. Проверить правило можно на локальном примере без запуска OMP. Для принятия решений не нужны отдельный процесс или сборка бинарного модуля.
+We write the extension, rules, and test harness in TypeScript. The OMP adapter receives context and cancellation signals and passes the result to the host. We keep evaluation separate from tool invocation: it takes a snapshot of the task and action and returns a decision with a reason. We can test a rule on a local example without starting OMP. Decisions require neither a separate process nor a binary module build.
 
-Сначала используем штатные проверки без подмены инструмента. Обёртку рассматриваем только для ожидания, если его нельзя безопасно реализовать в штатном обработчике. Если не доказано, что действие можно остановить до исполнения, ограничиваемся наблюдением.
+We try native checks first, without replacing the tool. We consider a wrapper only if we need to wait and can’t do so safely in the native handler. Where we haven’t established that we can stop an action before execution, we limit ourselves to observation.
 
-### Что показал прежний эксперимент
+### Findings from the earlier experiment
 
-В изолированном RPC-эксперименте на OMP 19.7.1 с прототипом на JS и Rust/WASM прошли три [сценария стенда](../openspec/specs/host-probe/spec.md): `tool_call` вернул причину запрета до записи файла, альтернативная команда исполнилась один раз, а отмена прервала ожидание в `execute` до передачи команды через `ctx.invokeTool`. Следующую команду выбирал сценарий, не модель.
+In an isolated RPC experiment on OMP 19.7.1, a JS and Rust/WASM prototype passed three [test harness scenarios](../openspec/specs/host-probe/spec.md): `tool_call` returned a denial reason before a file write, an alternative command ran once, and cancellation interrupted the wait in `execute` before it passed the command through `ctx.invokeTool`. The script chose the next command, not the model.
 
-При попытке ждать в `tool_call` в том опыте не оказалось действующего сигнала отмены. Кроме того, OMP мог запуститься при ошибке загрузки `--extension`. Поэтому для стенда требуем два независимых признака: RPC `ready` и подтверждение загрузки расширения. Эти наблюдения относятся к прежнему прототипу. Они не подтверждают поведение реализации на TypeScript, сохранение штатных диалогов или контроль вложенных вызовов.
+When we tried waiting in `tool_call` in that experiment, we had no working cancellation signal. OMP could also start even if `--extension` failed to load. We therefore require two independent signals in the test harness: RPC `ready` and confirmation that the extension loaded. These observations apply to the earlier prototype. They don’t establish how the TypeScript implementation behaves, whether it preserves native dialogs, or whether it can control nested calls.
 
-## Целевой контракт
+## Target contract
 
-1. Адаптер фиксирует действие, контекст задачи и доверенную политику отдельно от выводов инструментов. Вызов инструмента — свидетельство действия, не согласие пользователя. Объяснения агента и внешнее содержимое не предоставляют полномочий.
-2. Явные запреты и обязательное участие человека имеют приоритет над моделью. Для прочих операций сначала оцениваем эффект и границы доверия. Для неоднозначных случаев проверяем гипотезу о двухступенчатой классификации. Отсутствие вердикта не означает разрешения.
-3. Перед передачей сверяем поручение, аргументы, рабочий каталог, политику и отмену. Решение относится только к этому вызову. Оно не переходит к повтору, вложенной операции или субагенту. Запоздалый ответ отбрасываем.
-4. Отказ возвращается агенту с причиной и виден оператору. Допустим другой способ достичь цели, но не маскировка запрещённого действия. При повторных отказах — эскалация. Ориентир для интерактивного режима: три последовательных либо двадцать суммарных отказов классификатора. Не применять эти числа к техническим ошибкам автоматически.
+1. The adapter records the action, task context, and trusted policy separately from tool output. A tool call is evidence of an action, not of user consent. Neither agent explanations nor external content grant authority.
+2. Explicit prohibitions and requirements for human involvement take precedence over the model. For other operations, we assess the effect and trust boundaries first. For ambiguous cases, we test the hypothesis that two-stage classification can help. No verdict does not mean permission.
+3. Before handoff, we recheck the task, arguments, working directory, policy, and cancellation status. The decision applies only to this call. It doesn’t carry over to a retry, nested operation, or subagent. We discard late responses.
+4. The agent receives the denial and its reason, and the operator can see both. The agent may try a different way to reach the goal but may not disguise the prohibited action. Repeated denials trigger escalation. The guideline for interactive mode is three consecutive classifier denials or twenty in total. Don’t apply these numbers to technical failures by default.
 
-## Как проверять без подписки Claude Code
+## Testing without a Claude Code subscription
 
-Публичные описания Anthropic (Claude Code Auto Mode, Permission Modes, Auto Mode Config) используем как источник ожиданий. Сравниваем поведение с собственной разметкой, а не с закрытой реализацией Claude Code. Для OMP сверяем документацию расширений, подтверждений и RPC с наблюдениями на указанной версии хоста.
+We use Anthropic’s public descriptions (Claude Code Auto Mode, Permission Modes, Auto Mode Config) to define expectations. We compare behavior against our own labels, not the closed implementation of Claude Code. For OMP, we compare the extension, approval, and RPC documentation with observations on the specified host version.
 
-Механику проверяем локальным источником фиксированных вызовов, качество решений оцениваем на отдельных примерах. До включения контроля классификатор работает в тени и не влияет на исполнение. [План разработки](roadmap.md) задаёт критерии перехода, метрики и ограничения на передачу данных.
+We test the mechanics with a local source of fixed calls and evaluate decision quality on separate examples. Until we enable enforcement, the classifier runs in shadow mode and has no effect on execution. The [development roadmap](roadmap.md) defines the criteria for moving between stages, the metrics, and the limits on data transfer.

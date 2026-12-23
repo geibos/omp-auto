@@ -1,5 +1,7 @@
 # 2.0: local checks and a separate semantic host
 
+[Русский](release-2.0.ru.md)
+
 ## Scope and provenance
 
 Stock OMP 19.7.1 keeps the bilingual critical-only and local context modes. The separate macOS arm64 executable `omp-auto-host` is an unofficial OMP 19.8.9 build. It is ad-hoc signed, not notarized. The host patch is relative to [03f1569](https://github.com/MilesCranmerBot/oh-my-pi/commit/03f1569d2aca03fae2300e0668857fd4c246fec2), based on [#23647](https://github.com/can1357/oh-my-pi/pull/23647) and [#23798](https://github.com/can1357/oh-my-pi/pull/23798) by MilesCranmerBot. OMP is MIT licensed; its review policy derives from OpenAI Codex (Apache-2.0). See the included notices and `--license`. This is not an upstream release or an implementation of proprietary Claude Code internals.

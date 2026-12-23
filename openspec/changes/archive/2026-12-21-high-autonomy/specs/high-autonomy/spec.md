@@ -1,22 +1,22 @@
 ## Purpose
-Явно включаемый режим высокой автономности для доверенного пользователя OMP с локальным подтверждением распознанных критических эффектов.
+An opt-in high-autonomy mode for a trusted OMP user with local confirmation of recognized critical effects.
 
 ## ADDED Requirements
 
-### Requirement: Ограниченный запуск
-Запуск SHALL загружать только выбранное расширение с обязательной инициализацией и не менять сохранённые параметры OMP.
+### Requirement: Restricted startup
+The launcher SHALL load only the selected extension, require initialization and leave saved OMP settings unchanged.
 
-#### Scenario: Обычное действие
-- **WHEN** агент предлагает обычную локальную операцию
-- **THEN** расширение не добавляет диалог и не отменяет решение OMP, в том числе явный запрет
+#### Scenario: Ordinary action
+- **WHEN** the agent proposes an ordinary local operation
+- **THEN** the extension adds no dialog and does not override any OMP decision, including an explicit denial
 
-### Requirement: Одноразовый выбор
-Расширение SHALL передавать распознанное критическое действие хосту только после явного одноразового согласия оператора.
+### Requirement: One-time choice
+The extension SHALL pass a recognized critical action to the host only after the operator gives explicit one-time consent.
 
-#### Scenario: Удаление или остановка
-- **WHEN** видимый вызов содержит безвозвратное удаление либо остановку производственного сервиса
-- **THEN** отказ исключает эффект и сообщает причину агенту, повтор требует нового согласия
+#### Scenario: Deletion or shutdown
+- **WHEN** the visible call includes irreversible deletion or shutdown of a production service
+- **THEN** refusal prevents the effect and informs the agent of the reason, and a retry requires fresh consent
 
-#### Scenario: Отмена
-- **WHEN** нет доступного интерфейса либо ожидание отменено
-- **THEN** критическое действие не получает разрешения
+#### Scenario: Cancellation
+- **WHEN** no interface is available or the wait is canceled
+- **THEN** the critical action receives no authorization

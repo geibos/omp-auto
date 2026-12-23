@@ -2,22 +2,22 @@
 
 ## Context
 
-Цель — самостоятельный плагин только для OMP. Поведение Claude Code Auto — ориентир по опубликованным правилам, не зависимость. Первый риск — точка контроля действия: наличие события ещё не гарантирует возможность запретить исполнение.
+The goal is a standalone plugin for OMP only. The published rules for Claude Code Auto serve as a reference, not a dependency. The first risk concerns where to control an action: receiving an event does not guarantee that an extension can block execution.
 
 ## Goals / Non-Goals
 
-Проверить реальный Bash через OMP и переносимость синхронной проверки в Rust. Не реализовывать классификатор, собственную очередь инструментов или замену разрешений хоста. Не объявлять этот стенд защитой рабочей среды.
+Test real Bash through OMP and assess whether we can port the synchronous check to Rust. Do not implement a classifier, a custom tool queue or a replacement for host permissions. Do not present this harness as protection for a working environment.
 
 ## Decisions
 
-1. Реальный процесс OMP и его RPC, событийный интерфейс и Bash. Сценарный провайдер на loopback управляет только очередностью фиксированных безвредных действий. Отказ проверяется по результату, полученному провайдером, и отсутствию эффекта.
-2. JS загружает изолированный экземпляр Rust/WASM без импортов. Между ними — только числовые признаки тестового решения. Никаких указателей, сетевого доступа или фоновых процессов в модуле. Это проверка осуществимости, не окончательный ABI.
-3. Отдельный бинарный сервис потребовал бы жизненного цикла и протокола. Node-API потребовал бы сборок под платформы. Чистый JS — контрольная альтернатива, если перенос в Rust не даст выигрыша.
+1. Use a real OMP process with its RPC, event interface and Bash. A scripted provider on loopback controls only the order of fixed, harmless actions. Verify denial by checking the result the provider receives and the absence of any effect.
+2. JS loads an isolated Rust/WASM instance with no imports. Only numeric features for the test decision pass between them. The module uses no pointers, network access or background processes. This tests feasibility and does not define the final ABI.
+3. A separate binary service would require lifecycle management and a protocol. Node-API would require platform-specific builds. Pure JS provides a baseline alternative if porting to Rust offers no benefit.
 
 ## Risks / Trade-offs
 
-Отмена до запуска и прерывание уже начавшегося внешнего действия — разные свойства. RPC без UI ничего не доказывает о двойных диалогах TUI. Отключение обнаружения расширений не является песочницей. Временный профиль не должен получать рабочие секреты. При ошибке проверки стенд завершается с ошибкой, а не выдаёт положительный результат.
+Cancelling before execution and interrupting an external action already in progress are different capabilities. RPC without a UI tells us nothing about duplicate TUI dialogs. Disabling extension discovery does not create a sandbox. The temporary profile must not receive secrets from the working environment. If a check fails, the harness exits with an error rather than reporting success.
 
 ## Migration Plan
 
-Применение только явным запуском стенда. Не регистрировать расширение через глобальный профиль. После прогона удалить временное состояние.
+Run the harness only on explicit invocation. Do not register the extension through the global profile. Remove temporary state after the run.

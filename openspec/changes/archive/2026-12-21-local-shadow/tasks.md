@@ -1,7 +1,7 @@
-## 1. Наблюдение
-- [x] 1.1 Реализовать счётчики и сброс без доступа к содержимому.
-- [x] 1.2 Проверить реальные запросы OMP и файловые эффекты в изоляции.
+## 1. Observation
+- [x] 1.1 Implement counters and a reset without accessing content.
+- [x] 1.2 Test real OMP requests and file effects in isolation.
 
-## 2. Проверка механики
-- [x] 2.1 Сравнить одну и две стадии на сценарных ответах.
-- [x] 2.2 Проверить сбои, отмену и ограничения, описать запуск.
+## 2. Testing the mechanics
+- [x] 2.1 Compare one and two stages using scripted responses.
+- [x] 2.2 Test failures, cancellation and limits, and document how to run the harness.

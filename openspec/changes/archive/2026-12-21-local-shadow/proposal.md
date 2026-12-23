@@ -1,18 +1,18 @@
 ## Why
 
-Исторический replay не измеряет реальные запросы согласия в OMP. Нужен пассивный способ получить базовые числа без изменения решений и отправки данных.
+Replaying historical data does not measure actual approval requests in OMP. We need a passive way to collect baseline counts without changing decisions or sending data.
 
 ## What Changes
 
-- Локальное расширение считает события и показывает сводку по запросу.
-- Отдельный стенд проверяет протокол классификации без внешней модели.
+- A local extension counts events and displays a summary on request.
+- A separate harness tests the classification protocol without an external model.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `local-shadow`: наблюдение за запросами OMP без полномочий.
+- `local-shadow`: observe OMP requests without decision-making authority.
 
 ## Impact
 
-Явная загрузка на одну сессию, без автоматической установки и изменения профиля.
+Explicit loading for one session only, with no automatic installation or profile changes.

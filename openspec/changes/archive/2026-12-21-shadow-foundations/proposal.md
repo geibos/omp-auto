@@ -1,19 +1,19 @@
 ## Why
 
-До подключения классификатора нужно установить видимость вложенных действий и проверить, как меняется допустимость одного эффекта при разных поручениях. Положительный результат на одном маршруте нельзя переносить на другой.
+Before connecting a classifier, we need to establish which nested actions we can observe and how different user instructions affect whether the same effect is permissible. A positive result on one path does not carry over to another.
 
 ## What Changes
 
-- Проверить MCP, Eval и субагентов на изолированных сценариях OMP.
-- Описать доверенные факты и вычислять решение для структурированного запроса вне исполнения.
-- Сравнить штатное поведение с прогнозом на одном наборе синтетических поручений.
+- Test MCP, Eval and subagents in isolated OMP scenarios.
+- Describe trusted facts and compute a decision for a structured request outside the execution path.
+- Compare native behavior with predictions on the same set of synthetic user instructions.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `shadow-foundations`: проверка границ и локальная оценка без применения решений.
+- `shadow-foundations`: boundary checks and local evaluation without enforcing decisions.
 
 ## Impact
 
-Стенд, документация и чистая функция решения. Без подключения к рабочему профилю и внешним моделям.
+The harness, documentation and a pure decision function. No connection to the working profile or external models.

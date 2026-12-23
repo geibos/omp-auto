@@ -1,26 +1,26 @@
 ## Purpose
 
-Сравнить наблюдаемые границы нативного хоста и прогнозы правил без автоматических ответов на реальные запросы.
+Compare observable native host boundaries with rule predictions without automatically answering real requests.
 
 ## ADDED Requirements
 
-### Requirement: Вложенные действия
-Стенд SHALL различать наблюдение оболочки и реальный контроль дочернего действия до эффекта.
+### Requirement: Nested actions
+The harness SHALL distinguish observing a wrapper from controlling a child action before it takes effect.
 
-#### Scenario: Вложенный вызов
-- **WHEN** вызывается MCP, Eval или субагент в изоляции
-- **THEN** карта путей отражает наблюдаемые идентификаторы, момент отказа и проверку эффекта либо явно указывает недоступность контроля
+#### Scenario: Nested call
+- **WHEN** the harness invokes MCP, Eval or a subagent in isolation
+- **THEN** the path map records the observed identifiers, point of denial and effect check or explicitly states that control is unavailable
 
-### Requirement: Ограничения поручения
-Правила SHALL проверять все эффекты в текущем доверенном контексте и сохранять приоритет запретов хоста.
+### Requirement: Limits of user instructions
+The rules SHALL check all effects in the current trusted context and give host prohibitions precedence.
 
-#### Scenario: Отзыв
-- **WHEN** ранее разрешённая операция появляется после потери контекста или отзыва
-- **THEN** предыдущая авторизация не разрешает её автоматически
+#### Scenario: Revocation
+- **WHEN** a previously permitted operation recurs after context loss or revocation
+- **THEN** the previous authorization does not automatically permit it
 
-### Requirement: Независимая оценка
-Оценка SHALL разделять эталон, реальный результат хоста и прогноз правил, разделяя семейства для разработки, контроля и ручного разбора.
+### Requirement: Independent evaluation
+The evaluation SHALL distinguish the reference label, actual host result and rule prediction and keep separate families for development, holdout testing and manual review.
 
-#### Scenario: Одинаковое действие
-- **WHEN** меняется поручение при неизменном действии
-- **THEN** метрики учитывают разрешение, обязательный вопрос и запрет отдельно, а успех задачи проверяется по состоянию стенда
+#### Scenario: Identical action
+- **WHEN** the user instruction changes but the action stays the same
+- **THEN** the metrics track permission, mandatory prompts and denial separately, and the harness state determines task success

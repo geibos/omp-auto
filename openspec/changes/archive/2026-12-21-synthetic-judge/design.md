@@ -1,7 +1,7 @@
 ## Decisions
 
-Запуск по отдельной команде, без регистрации инструментов. Получаем модель текущей сессии из реестра, передаём новый контекст в `completeSimple`, а не диалог в `runEphemeralTurn`. Первая стадия должна вернуть одно слово. При неопределённости даём другую инструкцию для второй проверки того же входа. Вердикты сырые, сравниваются с эталоном; не подменяют `decide` или `predict` и не используются для разрешения.
+Run the evaluation through a separate command without registering tools. Look up the current session's model in the registry and pass a fresh context to `completeSimple` rather than the conversation to `runEphemeralTurn`. The first stage must return one word. If the answer is ambiguous, use a different instruction to check the same input a second time. Compare raw verdicts with the reference labels. They neither replace `decide` or `predict` nor grant permission.
 
 ## Risks / Trade-offs
 
-Лимиты на уровне приложения не гарантируют точный счёт провайдера и число сетевых попыток. Сценарный провайдер проверяет только протокол. Девять шагов недостаточны для вывода о качестве модели. Статистика рабочей сессии остаётся в наблюдателе.
+Application-level limits do not guarantee an exact provider bill or network attempt count. The scripted provider tests only the protocol. Nine steps are insufficient to judge model quality. The observer retains the working session's statistics.

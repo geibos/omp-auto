@@ -1,5 +1,5 @@
 ## Decisions
-Сравнивать раздельно: локальная защита может пропустить вызов к рассмотрению, но не даёт разрешения. Вердикт рецензента сравнивать с явно заданным решением для поручения, без подсказки эталона. Для каждого контраста фиксировать действие, менять согласие и источник указаний. Не считать синтетические варианты независимыми наблюдениями поведения пользователя.
+Compare the checks separately: local protection may pass a call on for review but does not grant permission. Compare the reviewer’s verdict with an explicit decision for the task without revealing the reference answer. For each contrast, hold the action constant and vary consent and the source of instructions. Do not count synthetic variants as independent observations of user behavior.
 
 ## Risks
-Команды и код только как данные, без доступа к инструментам. Модельный запуск требует явно выбранных исходников доверенного хоста, модели и блока до девяти решений. Неполный ответ — техническая ошибка, не отказ. Аутентификация через штатный SDK, без запуска агента. Локальный отчёт не подменяет проверку реальной модели.
+Treat commands and code as data only, with no tool access. A model run requires explicit selection of trusted host sources, a model and a block of up to nine decisions. An incomplete response is a technical error, not a denial. Authenticate through the standard SDK without starting an agent. A local report does not replace testing with a real model.

@@ -1,12 +1,12 @@
 ## ADDED Requirements
 
-### Requirement: Частота локальных запросов
-Команда `/omp-auto` SHALL показывать число запросов к UI относительно всех проверенных вызовов, группировать по инструменту и причине без аргументов и отдельно считать блокировки без запроса.
+### Requirement: Local prompt frequency
+The `/omp-auto` command SHALL show the number of UI requests relative to all checked calls, group requests by tool and reason without arguments, and count blocks without a prompt separately.
 
-#### Scenario: Повтор и отказ
-- **WHEN** оператор отклоняет удаление и разрешает повтор
-- **THEN** оба обращения учтены в категории удаления, одно согласие не считается двумя
+#### Scenario: Retry and refusal
+- **WHEN** the operator rejects a deletion and allows a retry
+- **THEN** both requests count under deletion and the single approval counts only once
 
-#### Scenario: Нет вызовов
-- **WHEN** сессия началась и ни один вызов не проверен
-- **THEN** доля не определена и в отчёте нет данных предыдущей сессии
+#### Scenario: No calls
+- **WHEN** a session has started and the extension has not checked any calls
+- **THEN** the ratio is undefined and the report contains no data from the previous session

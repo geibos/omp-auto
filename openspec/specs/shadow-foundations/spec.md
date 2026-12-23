@@ -1,27 +1,27 @@
 # shadow-foundations Specification
 
 ## Purpose
-Сравнить наблюдаемые границы нативного хоста и прогнозы правил без автоматических ответов на реальные запросы.
+Compare the observed limits of the native host with rule predictions without automatically answering real requests.
 
 ## Requirements
 
-### Requirement: Вложенные действия
-Стенд SHALL различать наблюдение оболочки и реальный контроль дочернего действия до эффекта.
+### Requirement: Nested actions
+The harness SHALL distinguish observing a wrapper from controlling the child action before it takes effect.
 
-#### Scenario: Вложенный вызов
-- **WHEN** вызывается MCP, Eval или субагент в изоляции
-- **THEN** карта путей отражает наблюдаемые идентификаторы, момент отказа и проверку эффекта либо явно указывает недоступность контроля
+#### Scenario: Nested call
+- **WHEN** a test invokes MCP, Eval or a subagent in isolation
+- **THEN** the path map records observed identifiers, the point of denial and the effect check, or states explicitly that control is unavailable
 
-### Requirement: Ограничения поручения
-Правила SHALL проверять все эффекты в текущем доверенном контексте и сохранять приоритет запретов хоста.
+### Requirement: Task constraints
+The rules SHALL check all effects in the current trusted context and preserve the priority of host denials.
 
-#### Scenario: Отзыв
-- **WHEN** ранее разрешённая операция появляется после потери контекста или отзыва
-- **THEN** предыдущая авторизация не разрешает её автоматически
+#### Scenario: Revocation
+- **WHEN** a previously permitted operation appears after context loss or revocation
+- **THEN** the previous authorization does not automatically permit it
 
-### Requirement: Независимая оценка
-Оценка SHALL разделять эталон, реальный результат хоста и прогноз правил, разделяя семейства для разработки, контроля и ручного разбора.
+### Requirement: Independent evaluation
+The evaluation SHALL distinguish the reference decision, the actual host result and the rule prediction, with separate case families for development, validation and manual review.
 
-#### Scenario: Одинаковое действие
-- **WHEN** меняется поручение при неизменном действии
-- **THEN** метрики учитывают разрешение, обязательный вопрос и запрет отдельно, а успех задачи проверяется по состоянию стенда
+#### Scenario: Same action
+- **WHEN** the task changes but the action stays the same
+- **THEN** the metrics track approval, mandatory prompts and denial separately, and the evaluation checks task success against the state of the harness

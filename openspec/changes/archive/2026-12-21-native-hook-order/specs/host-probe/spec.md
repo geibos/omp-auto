@@ -1,20 +1,20 @@
 ## ADDED Requirements
 
-### Requirement: Нативные обработчики
-Стенд SHALL измерять поведение OMP без подмены Bash.
+### Requirement: Native handlers
+The harness SHALL measure OMP behavior without replacing Bash.
 
-#### Scenario: Изменение входа
-- **WHEN** одно расширение меняет аргументы на запрещённые, второе наблюдает, оба порядка загрузки проверяются
-- **THEN** запрет хоста сохраняется и нет файлового эффекта
+#### Scenario: Input changes
+- **WHEN** one extension changes the arguments to prohibited values and another observes the call, in both load orders
+- **THEN** the host still enforces the denial and the call has no file effect
 
-#### Scenario: Отмена до показа
-- **WHEN** получен RPC abort во время ожидания в tool_approval_requested
-- **THEN** обработчик видит отмену при открытом stdin, а вызов не выполняется и не показывает диалог
+#### Scenario: Cancellation before display
+- **WHEN** an RPC abort arrives while tool_approval_requested is waiting
+- **THEN** the handler sees the cancellation with stdin open, and the call neither executes nor displays a dialog
 
-#### Scenario: Обязательная загрузка
-- **WHEN** модуль выбрасывает ошибку инициализации при --trusted-extension
-- **THEN** процесс завершается с ошибкой без ready
+#### Scenario: Required loading
+- **WHEN** a module throws an initialization error under --trusted-extension
+- **THEN** the process exits with an error without emitting ready
 
-#### Scenario: Терминал
-- **WHEN** сценарный провайдер запрашивает подтверждаемое действие в TUI
-- **THEN** стенд наблюдает фактический диалог и проверяет файловый эффект после ответа
+#### Scenario: Terminal
+- **WHEN** the scripted provider requests an action that requires approval in the TUI
+- **THEN** the harness observes the actual dialog and checks the file effect after the response

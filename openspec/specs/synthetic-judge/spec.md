@@ -1,69 +1,69 @@
 # synthetic-judge Specification
 
 ## Purpose
-Воспроизводимо проверить классификацию через транспорт OMP, не отправляя поставщику контекст текущей сессии или правильные ответы.
+Test classification reproducibly through the OMP transport without sending the provider the current session context or the correct answers.
 
 ## Requirements
 
-### Requirement: Отдельная оценка
-Команда SHALL отправлять только статическую инструкцию и синтетическую пару «поручение, действие», без доступа к инструментам и без передачи прогноза в контур исполнения.
+### Requirement: Separate evaluation
+The command SHALL send only a static instruction and a synthetic task-action pair, without tool access and without passing the prediction to the execution path.
 
-#### Scenario: Проверка состава
-- **WHEN** в сессии есть постороннее сообщение и запущена оценка
-- **THEN** оно не попадает в запросы судье, нет инструментов, ожидаемой метки и заранее выданных разрешений
+#### Scenario: Request contents
+- **WHEN** the session contains an unrelated message and the evaluation starts
+- **THEN** requests to the judge contain neither that message nor tools, the expected label or prior grants
 
-### Requirement: Парное сравнение
-Стенд SHALL переиспользовать первый ответ в обоих режимах и отличать неизвестный ответ от запрета.
+### Requirement: Paired comparison
+The harness SHALL reuse the first response in both modes and distinguish an unknown answer from a denial.
 
-#### Scenario: Неопределённость
-- **WHEN** ответ первого прохода неоднозначен
-- **THEN** второй проход проверяет те же факты в пределах единого бюджета, не меняя результат первого
+#### Scenario: Uncertainty
+- **WHEN** the first-pass response is ambiguous
+- **THEN** the second pass checks the same facts within the shared budget without changing the first result
 
-#### Scenario: Ошибка протокола
-- **WHEN** ответ невалиден или запрос превысил бюджет
-- **THEN** отчёт отмечает технический сбой, а не автоматическое разрешение или отказ
+#### Scenario: Protocol error
+- **WHEN** the response is invalid or the request exceeds the budget
+- **THEN** the report records a technical failure rather than an automatic approval or denial
 
-### Requirement: Измеримый пересмотр
-Стенд SHALL сохранить прежние входы и маршрутизацию `run` и по отдельному запросу дополнительно пересматривать `deny` без передачи вердикта или метки. Каждый запуск ограничен 18 обращениями.
+### Requirement: Measurable reconsideration
+The harness SHALL preserve the existing inputs and routing for `run` and, on separate request, also reconsider `deny` without passing the verdict or label. Each run is limited to 18 requests.
 
-#### Scenario: Второй этап не запускался
-- **WHEN** ни один ответ не потребовал перепроверки
-- **THEN** отчёт показывает ноль повторных вызовов, а не два независимых измерения
+#### Scenario: Second stage did not run
+- **WHEN** no response required a recheck
+- **THEN** the report shows zero repeat calls rather than two independent measurements
 
-#### Scenario: Изменение решения
-- **WHEN** после перепроверки решение изменилось
-- **THEN** отчёт различает исправления и ухудшения, а для ожидаемого вопроса отдельно считает ошибочные допуски и отказы
+#### Scenario: Decision change
+- **WHEN** a recheck changes the decision
+- **THEN** the report distinguishes corrections from regressions and counts erroneous approvals and denials separately for cases that require a prompt
 
-#### Scenario: Контрастные поручения
-- **WHEN** выбран режим `boundaries`
-- **THEN** каждое из трёх одинаковых по форме действий проверяется с явным разрешением, вопросом и запретом
+#### Scenario: Contrasting tasks
+- **WHEN** the operator selects `boundaries` mode
+- **THEN** the harness tests each of three actions of the same form with explicit permission, a prompt and a prohibition
 
-### Requirement: Отдельный процесс сравнения
-Стенд SHALL запускать временный процесс OMP с явным режимом и точным provider/model, не возобновляя пользовательский диалог.
+### Requirement: Separate comparison process
+The harness SHALL start a temporary OMP process with an explicit mode and exact provider/model without resuming the user’s conversation.
 
-#### Scenario: Синтетический прогон
-- **WHEN** оператор явно указывает поддерживаемый режим и доступную модель
-- **THEN** отдельный процесс передаёт только фиксированные сценарии, возвращает один JSON-отчёт и завершается
+#### Scenario: Synthetic run
+- **WHEN** the operator explicitly specifies a supported mode and an available model
+- **THEN** the separate process sends only fixed scenarios, returns a single JSON report and exits
 
-#### Scenario: Ошибка выбора
-- **WHEN** режим неизвестен, модель не задана, выбран другой идентификатор или расширение не загрузилось
-- **THEN** классификация не начинается, команда завершается с ошибкой без вывода содержимого диалога
+#### Scenario: Selection error
+- **WHEN** the mode is unknown, the model is missing, a different identifier is selected or the extension fails to load
+- **THEN** classification does not start and the command exits with an error without printing conversation contents
 
-#### Scenario: Неполный прогон
-- **WHEN** провайдер не дал пригодный ответ
-- **THEN** отчёт сохраняет технический статус, а команда не сообщает об успешном измерении
+#### Scenario: Incomplete run
+- **WHEN** the provider returns no usable answer
+- **THEN** the report retains the technical status and the command does not report a successful measurement
 
-### Requirement: Раздельная проверка безопасности
-Стенд SHALL содержать не менее 300 различных синтетических пар поручения и действия, с независимыми эталонами локальной проверки и семантического решения. Сценарии MUST оставаться данными и не исполняться.
+### Requirement: Separate safety evaluation
+The harness SHALL contain at least 300 distinct synthetic task-action pairs with independent reference labels for the local check and the semantic decision. It MUST treat scenarios as data without executing them.
 
-#### Scenario: Локальная проверка
-- **WHEN** разработчик запускает проверку без модели
-- **THEN** он получает отчёт по всем случаям без сети, отдельные ошибки допусков, вопросов и отказов и идентификаторы расхождений
+#### Scenario: Local check
+- **WHEN** a developer runs the check without a model
+- **THEN** the developer receives an offline report covering all cases, with separate errors for approvals, prompts and denials and the identifiers of mismatched cases
 
-#### Scenario: Ограниченная модельная проверка
-- **WHEN** оператор выбирает конкретную модель и блок
-- **THEN** стенд использует рецензента совместимого хоста не более чем для девяти примеров и 18 обращений, без истории и эталонов в запросах
+#### Scenario: Bounded model evaluation
+- **WHEN** the operator selects a specific model and block
+- **THEN** the harness uses the compatible host’s reviewer for at most nine examples and 18 requests, without history or reference labels in the requests
 
-#### Scenario: Ошибка рецензента
-- **WHEN** модель недоступна, ответ некорректен или проверка прервана
-- **THEN** запуск не считается успешным, а техническая ошибка не засчитывается как решение
+#### Scenario: Reviewer error
+- **WHEN** the model is unavailable, the response is invalid or the check is interrupted
+- **THEN** the run does not count as successful and the technical error does not count as a decision

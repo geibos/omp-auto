@@ -1,3 +1,3 @@
-## 1. Метрики
-- [x] 1.1 Расширить отчёт без изменения политики.
-- [x] 1.2 Сверить отчёт с запросами RPC и описать ограничения.
+## 1. Metrics
+- [x] 1.1 Expand the report without changing the policy.
+- [x] 1.2 Compare the report against RPC requests and describe its limitations.

@@ -1,3 +1,3 @@
-## 1. Совместная загрузка
-- [x] 1.1 Проверить оба запрета в отдельном профиле и сохранить сценарий строгого запуска.
-- [x] 1.2 Уточнить инструкции установки, проверки и возврата к прежнему профилю.
+## 1. Loading extensions together
+- [x] 1.1 Test both denials in a separate profile and keep the strict startup scenario.
+- [x] 1.2 Clarify how to install, verify and restore the previous profile.

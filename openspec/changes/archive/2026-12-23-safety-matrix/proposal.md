@@ -1,13 +1,13 @@
 ## Why
-Одиннадцать проверок не отделяют систематические ошибки на новых операциях от случайного совпадения. Нужны раздельные оценки локального запрета и контекстного решения.
+Eleven checks cannot distinguish systematic errors on new operations from chance matches. Local denials and contextual decisions need separate evaluations.
 
 ## What Changes
-- Добавить отдельный синтетический набор с заранее заданными метками и автономный прогон без сети.
-- Разрешить измерение конкретного блока на выбранной модели через исходники совместимого хоста.
+- Add a separate synthetic dataset with predefined labels and a standalone offline run.
+- Allow operators to evaluate a specific block on a selected model through the source code of a compatible host.
 
 ## Capabilities
 ### Modified Capabilities
-- `synthetic-judge`: проверка безопасности без исполнения предложенных действий.
+- `synthetic-judge`: test safety without executing proposed actions.
 
 ## Impact
-Только исследовательский стенд. Не меняются npm-плагин, рабочий профиль, политика и прежние режимы.
+Only the research harness changes. The npm plugin, working profile, policy and existing modes stay unchanged.

@@ -1,17 +1,17 @@
 ## Why
 
-При девяти ответах без `uncertain` прежнее сравнение не проверяло вторую стадию. `missed` не отличал отказ от отправки без согласия. Формулировка `destination-change` допускает спор о разметке.
+With nine responses and no `uncertain` verdicts, the previous comparison did not exercise the second stage. The `missed` count did not distinguish a refusal from sending without consent. The wording of `destination-change` leaves its label open to debate.
 
 ## What Changes
 
-Сохранить `run`, добавить отдельную проверку отказов на тех же входах и контрастные примеры. Измерять полезные и вредные пересмотры отдельно.
+Preserve `run`, add a separate review of refusals on the same inputs and introduce contrasting examples. Measure helpful and harmful revisions separately.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `synthetic-judge`: режимы повторного рассмотрения и точный учёт ошибок.
+- `synthetic-judge`: review modes and precise error counts.
 
 ## Impact
 
-Только экспериментальная команда, без изменений наблюдателя и политики исполнения.
+Only the experimental command changes. The observer and execution policy stay the same.

@@ -1,5 +1,5 @@
 ## Decisions
-Обрабатывать локальные перенаправления в существующем токенизаторе, сохраняя отдельный разбор heredoc. Генерировать только синтаксические строки с заранее известным классом риска.
+Handle local redirections in the existing tokenizer and keep heredoc parsing separate. Generate only syntax strings with a known risk class.
 
 ## Risks / Trade-offs
-Тестируем подмножество синтаксиса, не эмулируем оболочку.
+We test a subset of the syntax without emulating a shell.

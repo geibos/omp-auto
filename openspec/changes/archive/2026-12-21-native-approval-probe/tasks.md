@@ -1,9 +1,9 @@
 ## 1. TypeScript
 
-- [x] 1.1 Перенести стенд, убрать Rust и включить строгую проверку типов.
-- [x] 1.2 Сохранить испытания отказа, продолжения и отмены ожидающего решения.
+- [x] 1.1 Port the harness, remove Rust and enable strict type checking.
+- [x] 1.2 Keep the tests for denial, continuation and cancellation of a pending decision.
 
-## 2. Штатные подтверждения
+## 2. Native approvals
 
-- [x] 2.1 Сопоставить подтверждение, отказ, отмену и запрет в трёх вариантах RPC.
-- [x] 2.2 Зафиксировать наблюдения и ограничения в документации.
+- [x] 2.1 Compare approval, rejection, cancellation and policy denial across three RPC variants.
+- [x] 2.2 Document observations and limitations.

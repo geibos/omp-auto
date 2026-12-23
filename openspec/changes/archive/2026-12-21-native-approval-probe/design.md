@@ -1,15 +1,15 @@
 ## Context
 
-Только OMP. Используем типы опубликованного SDK 19.7.1; загружаем адаптер напрямую как TypeScript. Удаляем экспериментальный Rust/WASM. Не копируем реализацию Bash.
+OMP only. We use types from the published SDK 19.7.1 and load the adapter directly as TypeScript. We remove the experimental Rust/WASM module and do not copy the Bash implementation.
 
 ## Goals / Non-Goals
 
-Проверяем путь реального вызова модели через RPC. Не выдаём согласие за реального пользователя. Испытательный клиент отвечает на запросы только в созданном им временном профиле. TUI — отдельный опыт.
+Trace a real model call through RPC. Do not grant consent on behalf of a real user. The test client answers requests only in the temporary profile it creates. The TUI requires a separate experiment.
 
 ## Decisions
 
-Фиксированный источник на loopback, одинаковое окружение, те же аргументы во всех вариантах. Сопоставляем результат в следующем запросе модели, диалог, события и эффект. Расхождение в применении запрета исключает способ интеграции из кандидатов на управление исполнением.
+Use a fixed source on loopback, the same environment and the same arguments in all variants. Compare the result in the next model request with the dialog, events and effect. Any discrepancy in how an integration enforces a denial rules it out for execution control.
 
 ## Risks / Trade-offs
 
-Типы SDK не гарантируют, что обёртка унаследует нативную политику. Отсутствие UI при `--no-ui` не доказывает отсутствие повторного диалога. Нельзя автоматически отвечать на реальные обязательные запросы.
+SDK types do not guarantee that the wrapper inherits native policy. Running without a UI under `--no-ui` cannot rule out a second dialog. Never answer real mandatory prompts automatically.

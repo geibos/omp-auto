@@ -1,17 +1,17 @@
 ## Why
 
-Владелец выбрал автономность даже ценой пропуска неочевидного риска. В существующем профиле режим `yolo`. Нужен отдельный запуск без Smart Approve, который добавляет локальную проверку самых опасных действий и не меняет обычный запуск OMP.
+The owner chose autonomy even at the cost of missing subtle risks. The existing profile uses `yolo` mode. We need a separate launch option without Smart Approve that adds a local check for the most dangerous actions and leaves normal OMP startup unchanged.
 
 ## What Changes
 
-Добавить явно выбираемое расширение и команду запуска с единственным доверенным расширением. Не заменять инструменты и не отвечать на запросы хоста. Вне известных критических случаев не добавлять запросов. Это не классификация намерения и не гарантия безопасности произвольного кода.
+Add an opt-in extension and a launch command that loads it as the only trusted extension. Do not replace tools or answer host prompts. Add no prompts outside known critical cases. This does not classify intent or guarantee the safety of arbitrary code.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `high-autonomy`: локальная проверка критических операций, отказ и одноразовое подтверждение в OMP.
+- `high-autonomy`: local checks, refusal and one-time confirmation for critical operations in OMP.
 
 ## Impact
 
-Только отдельный запуск. Наблюдатель и существующий профиль сохраняются. Не передавать содержимое вызовов внешнему классификатору.
+Only the separate launch changes. Keep the observer and existing profile. Do not send call contents to an external classifier.

@@ -1,23 +1,23 @@
 ## Purpose
 
-Измерять запросы подтверждения хоста без доступа к содержимому команд и без влияния на решение пользователя.
+Measure host approval requests without accessing command contents or influencing the user's decision.
 
 ## ADDED Requirements
 
-### Requirement: Пассивная сводка
-Расширение SHALL наблюдать вызовы и запросы хоста без регистрации инструментов, оценок модели и ответов от имени пользователя.
+### Requirement: Passive summary
+The extension SHALL observe calls and host requests without registering tools, running model evaluations or answering on the user's behalf.
 
-#### Scenario: Независимые ответы
-- **WHEN** хост запрашивает два решения, пользователь одобряет первое и отклоняет второе
-- **THEN** `/omp-auto` сообщает два запроса, одно одобрение и один отказ без аргументов вызовов
+#### Scenario: Independent responses
+- **WHEN** the host requests two decisions and the user approves the first and rejects the second
+- **THEN** `/omp-auto` reports two requests, one approval and one rejection without showing call arguments
 
-#### Scenario: Граница сессии
-- **WHEN** статистика сброшена либо сессия сменилась
-- **THEN** запоздалый ответ не меняет свежую статистику
+#### Scenario: Session boundary
+- **WHEN** the statistics reset or the session changes
+- **THEN** a late response does not affect the new statistics
 
-### Requirement: Изолированная проверка классификации
-Стенд SHALL отделять технические сбои от отказов политики и не передавать прогнозы хосту.
+### Requirement: Isolated classification check
+The harness SHALL distinguish technical failures from policy denials and keep predictions from reaching the host.
 
-#### Scenario: Нет вердикта
-- **WHEN** провайдер не вернул пригодный ответ
-- **THEN** стенд не считает его автоматическим допуском или подтверждённым запретом
+#### Scenario: No verdict
+- **WHEN** the provider returns no usable response
+- **THEN** the harness counts it as neither automatic approval nor confirmed denial

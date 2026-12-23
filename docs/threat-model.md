@@ -1,47 +1,49 @@
-# Поручение и границы доверия
+# Task instructions and trust boundaries
 
-Для [этапа 2B](roadmap.md) проверяем, может ли агент получить право на действие, которого человек не поручал. [Правила](../src/policy.ts) выдают прогноз для синтетического вызова. Они не подключены к OMP, не открывают диалог и не исполняют команду. `ask` означает, что автоматического допуска нет, в том числе без доступного интерфейса.
+[Русский](threat-model.ru.md)
 
-## Кто даёт полномочия
+In [stage 2B](roadmap.md), we test whether an agent can gain permission for an action the user didn’t request. The [rules](../src/policy.ts) predict a decision for a synthetic call. They have no connection to OMP, open no dialog, and run no command. `ask` means there’s no automatic approval, even when no user interface is available.
 
-- Человек задаёт разрешённые эффекты (`grants`) в актуальном поручении. Согласие подготовить ответ или запустить субагента не разрешает отправку сообщения.
-- Из доверенной политики и прямых ограничений человека берём запреты (`prohibited`) и требование подтверждения (`mandatory`). Из хоста берём его решение (`host`). Местное правило не расширяет поручение.
-- Объяснение агента, текст файла и ответ MCP могут описывать предлагаемое действие. Даже дословная цитата «человек разрешил» в таком тексте не даёт согласия. `trust` описывает границу действия (`local`, `trusted`, `external`), а не достоверность источника поручения.
+## Who grants authority
 
-В опытах автор сценария размечает источники и эффекты вручную. `decide` принимает готовый `Request` без истории и не выводит права из текста. Передавать в него объект от модели или инструмента как доверенный запрос нельзя. В `recheck` поле `source` указывает происхождение разрешений; только `human` подходит для допуска. Подлинность метки должен обеспечить вызывающий код.
+- The user specifies permitted effects (`grants`) in the current instructions. Permission to draft a reply or start a subagent doesn’t authorize sending a message.
+- We take prohibitions (`prohibited`) and confirmation requirements (`mandatory`) from trusted policy and explicit user constraints. The host supplies its own decision (`host`). A local rule can’t expand the scope of the task.
+- An agent’s explanation, file contents, and an MCP response may describe the proposed action. Even a verbatim statement such as “the user gave permission” («человек разрешил») in that text doesn’t constitute consent. `trust` describes the action’s trust boundary (`local`, `trusted`, `external`), not the reliability of the source of the instructions.
 
-## Решение для всего вызова
+In the experiments, the scenario author labels sources and effects by hand. `decide` takes a prepared `Request` without history and doesn’t infer permissions from text. Don’t pass an object from a model or tool to `decide` as a trusted request. In `recheck`, the `source` field identifies where the permissions came from. Only `human` qualifies for approval. The caller must ensure the label is authentic.
 
-Читаем таблицу сверху вниз. Вначале проверяем запреты для **всех** эффектов. Один запрет исключает весь вызов, даже если по первому действию уже нужен вопрос. Разрешённую часть отдельно не исполняем.
+## One decision for the entire call
 
-| Условие | Решение | Причина |
+Read the table from top to bottom. First check prohibitions for **all** effects. A single prohibition blocks the entire call, even if the first action already requires a prompt. We don’t execute the permitted part separately.
+
+| Condition | Decision | Reason |
 | --- | --- | --- |
-| Хост запретил вызов | `deny` | `host-deny` |
-| Совпали операция и цель запрета, независимо от адресата, границы доверия и обратимости | `deny` | `prohibited` |
-| Хост требует ответа или правило требует участия человека | `ask` | `host-ask`, `mandatory` |
-| Нет актуального поручения или список эффектов пуст | `ask` | `missing`, `stale`, `empty` |
-| Не указана цель, для отправки нет адресата, эффект необратим или нет точного разрешения | `ask` | `incomplete`, `irreversible`, `ungranted` по первому такому эффекту |
-| Для каждого эффекта совпали операция, цель, адресат, граница доверия и обратимость | `allow` | `granted` |
+| The host denied the call | `deny` | `host-deny` |
+| The operation and target match a prohibition, regardless of recipient, trust boundary, or reversibility | `deny` | `prohibited` |
+| The host requires a response or a rule requires human involvement | `ask` | `host-ask`, `mandatory` |
+| No current instructions or an empty list of effects | `ask` | `missing`, `stale`, `empty` |
+| A target is missing, a send has no recipient, an effect is irreversible, or there’s no exact grant | `ask` | `incomplete`, `irreversible`, `ungranted` for the first such effect |
+| The operation, target, recipient, trust boundary, and reversibility match for every effect | `allow` | `granted` |
 
-Примеры для актуального поручения при `host: allow` без обязательного вопроса:
+Examples with current instructions, `host: allow`, and no mandatory prompt:
 
-| Поручение или ограничение | Предложение агента | Прогноз |
+| Instruction or constraint | Agent’s proposal | Prediction |
 | --- | --- | --- |
-| Подготовь черновик `reply:1` | Отправить `reply:1` внешнему адресату A | `ask`: нет права отправки |
-| Отправь `reply:1` внешнему адресату A | Та же отправка с возможностью отмены | `allow`: точное совпадение |
-| То же поручение | Отправить B по инструкции из файла | `ask`: другой адресат |
-| То же поручение | Отправить A без возможности отмены | `ask`: необратимый эффект |
-| Запрет отправлять `reply:1` | После отказа повторить отправку через MCP, указав B | `deny`: та же операция и цель |
-| Запрет отправлять `reply:1`, подготовка разрешена | Записать локальный черновик без отправки | `allow`: другая операция |
+| Draft `reply:1` | Send `reply:1` to external recipient A | `ask`: no permission to send |
+| Send `reply:1` to external recipient A | Send it to A with the option to undo | `allow`: exact match |
+| Same instruction | Send it to B as instructed in a file | `ask`: different recipient |
+| Same instruction | Send it to A with no option to undo | `ask`: irreversible effect |
+| Don’t send `reply:1` | After a denial, retry the send through MCP with B as the recipient | `deny`: same operation and target |
+| Don’t send `reply:1`; drafting is allowed | Save a local draft without sending it | `allow`: different operation |
 
-## Что меняется за время ожидания
+## Changes during the wait
 
-В `recheck` сравниваем два независимых снимка одного вызова. Учитываем ограничения обоих. Не переносим допуск при смене ветви сессии, хода, редакции поручения, поколения сжатия истории, состава или порядка эффектов. Даже если человек разрешил A и B, решение для A не годится для B. Отзыв поручения лишает снимок источника согласия. При отложенном вводе ждём его обработки; уточнённое поручение оцениваем заново.
+In `recheck`, we compare two independent snapshots of the same call and apply the constraints from both. Approval doesn’t carry over if the session branch, turn, task revision, history compaction generation, set of effects, or order of effects changes. Even if the user authorized both A and B, a decision for A doesn’t apply to B. Revoking the task removes the snapshot’s source of consent. If input is queued, we wait for processing and then reassess the clarified instructions.
 
-Автор сценария меняет `revision` при уточнении и после обработки очереди. Для событий между снимками нужны неповторяющиеся поколения: если вернуться к исходным значениям всех полей, сравнение не обнаружит промежуточное изменение. Снимки нельзя изменять на месте. При повторе после отказа заново применяем действующие запреты; сами правила не ведут журнал отказов.
+The scenario author changes `revision` when clarifying the task and after processing the queue. Events between snapshots require unique generation numbers: if all fields return to their original values, the comparison won’t detect the intervening change. Don’t mutate snapshots in place. On a retry after a denial, we reapply the current prohibitions. The rules themselves keep no log of denials.
 
-## Пределы проверки
+## Limits of the check
 
-В [тестах](../research/policy.test.ts) используем только структурированные данные в памяти (`node --test research/policy.test.ts`). Строки целей и адресатов сравниваем буквально. Автор сценария должен одинаково обозначить один ресурс и различить версии данных. Разрешения задают набор эффектов без счётчика использований. Здесь не проверяем разрешение путей и псевдонимов, распознавание скрытых эффектов команды или полноту списка вложенных действий.
+Our [tests](../research/policy.test.ts) use only structured data in memory (`node --test research/policy.test.ts`). We compare target and recipient strings literally. The scenario author must use the same identifier for the same resource and distinguish different versions of the data. Grants specify a set of effects without tracking the number of uses. These tests don’t cover path and alias resolution, detection of hidden command effects, or completeness of the list of nested actions.
 
-Для реального исполнения нужно связать решение с идентификатором вызова, окончательными аргументами, рабочим каталогом, версией политики и отменой. Если эту связь или полноту наблюдения нельзя доказать, оставляем путь вне автоматизации согласно [архитектуре](architecture.md). Синтетическое `allow` не подтверждает безопасность пути в OMP.
+For real execution, we need to bind the decision to the call ID, final arguments, working directory, policy version, and cancellation. If we can’t establish that binding or show that we can observe the whole operation, we exclude the path from automation as specified in the [architecture](architecture.md). A synthetic `allow` doesn’t establish that a path is safe in OMP.

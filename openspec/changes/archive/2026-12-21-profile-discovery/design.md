@@ -1,5 +1,5 @@
 ## Decisions
-Повторить сценарий RPC с автоматическим обнаружением двух расширений в отдельном HOME. Соседний обработчик запрещает одну обычную запись, остальные пропускает без изменения. Проверить причину и состояние файлов.
+Repeat the RPC scenario with automatic discovery of two extensions in a separate HOME. The other handler blocks one ordinary write and lets the rest through unchanged. Check the reason and the state of the files.
 
 ## Risks / Trade-offs
-Штатная загрузка допускает запуск при ошибке расширения и изменение ввода соседним обработчиком. Сохранить строгий запуск для изоляции. Проверять побочные эффекты только на синтетических данных.
+Normal startup can proceed if an extension fails and allows another handler to change the input. Keep the strict launch option for isolation. Check side effects only on synthetic data.

@@ -1,16 +1,16 @@
 ## ADDED Requirements
 
-### Requirement: Один владелец подтверждения
-Стенд SHALL раздельно измерять штатные запросы RPC и файловые эффекты на чистом хосте, с пассивным наблюдателем и с экспериментальной обёрткой Bash.
+### Requirement: A single owner for approvals
+The harness SHALL measure native RPC prompts and file effects separately on the unmodified host, with a passive observer and with an experimental Bash wrapper.
 
-#### Scenario: Разовое разрешение
-- **WHEN** пользователь одобряет один фиксированный вызов в `always-ask`
-- **THEN** хост запрашивает подтверждение ровно один раз и записывает контрольную метку один раз
+#### Scenario: One-time approval
+- **WHEN** the user approves one fixed call in `always-ask` mode
+- **THEN** the host asks for confirmation exactly once and writes the test marker once
 
-#### Scenario: Отказ и отмена
-- **WHEN** пользователь отклоняет либо отменяет следующий запрос
-- **THEN** ни один из этих вызовов не оставляет файловой метки
+#### Scenario: Rejection and cancellation
+- **WHEN** the user rejects or cancels the next request
+- **THEN** neither call leaves a file marker
 
-#### Scenario: Явный запрет
-- **WHEN** `bash.patterns` запрещает контрольную операцию
-- **THEN** чистый хост и наблюдатель не предъявляют её к одобрению и не исполняют, а стенд регистрирует любое расхождение обёртки и не одобряет эту операцию
+#### Scenario: Explicit denial
+- **WHEN** `bash.patterns` prohibits the test operation
+- **THEN** neither the unmodified host nor the host with the observer requests approval or executes the operation, and the harness records any discrepancy in the wrapper's behavior without approving the operation

@@ -1,5 +1,7 @@
 # omp-auto
 
+[Русский](https://github.com/geibos/omp-auto/blob/main/README.ru.md)
+
 Local, one-time confirmations for destructive operations in [Oh My Pi](https://github.com/can1357/oh-my-pi). Local by default. Version 2 also supports **opt-in semantic review on a separate, compatible OMP host**. Installing the npm package does not replace your host or enable network review.
 
 ## Install
@@ -77,4 +79,4 @@ Examples include `rm`, `git reset --hard`, `DROP TABLE`, `terraform destroy`, sc
 
 Node.js 24+, OMP 19.7.1 on PATH, `just`, OpenSpec and `/usr/bin/expect` for the terminal tests. Run `npm ci --ignore-scripts` and `just check`. `src/auto.ts` is the plugin entry point; `src/index.ts` is a separate passive observer. The npm package excludes the research harness.
 
-[Russian guide](https://github.com/geibos/omp-auto/blob/main/GUIDE.ru.md) · [Architecture](https://github.com/geibos/omp-auto/blob/main/docs/architecture.md) · [MIT](https://github.com/geibos/omp-auto/blob/main/LICENSE)
+[Guide](https://github.com/geibos/omp-auto/blob/main/GUIDE.md) · [Architecture](https://github.com/geibos/omp-auto/blob/main/docs/architecture.md) · [MIT](https://github.com/geibos/omp-auto/blob/main/LICENSE)

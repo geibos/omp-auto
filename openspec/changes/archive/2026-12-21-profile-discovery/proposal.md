@@ -1,12 +1,12 @@
 ## Why
-Штатный запуск нужен для совместной работы с другими расширениями. Проверка только списка команд не подтверждает действие правил.
+Normal startup lets the extension work alongside other extensions. Checking the command list alone does not establish that the rules take effect.
 
 ## What Changes
-Проверить загрузку через ссылку в профиле, независимость отказов и описать откат.
+Test loading through a link in the profile, verify that refusals remain independent and describe how to roll back.
 
 ## Capabilities
 ### Modified Capabilities
-- `high-autonomy`: совместная загрузка без подмены ввода.
+- `high-autonomy`: loading alongside other extensions without input substitution.
 
 ## Impact
-Тестовый профиль, документация. Рабочие настройки не меняются.
+Test profile and documentation. Working settings stay the same.
