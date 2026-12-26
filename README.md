@@ -32,6 +32,8 @@ For npm installs, use `omp plugin upgrade omp-auto` or `omp plugin uninstall omp
 
 ## Contextual Auto (compatible host only)
 
+**Source builds:** update both components together. This checkout uses `supportsFinalToolCall` and `getApprovalMode()`. A final veto alone does not provide model review. The release instructions below pair the published 2.0.0 extension with its original host, not this checkout.
+
 Download the separate macOS arm64 host from the [release](https://github.com/geibos/omp-auto/releases/tag/v2.0.0). Check the published checksum and provenance before running. It is an unofficial fork, not a signed Apple distribution. The regular `omp` remains installed.
 
 ```sh

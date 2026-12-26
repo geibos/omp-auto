@@ -4,16 +4,34 @@ import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import auto from '../src/auto.ts';
 
 // Deliver a late positive reply even if the UI ignored cancellation.
-function gate() {
+function gate(capabilities: object = {}) {
   const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<{ block?: boolean } | undefined>>();
   const response = Promise.withResolvers<string>();
   const ctx = { agent: { kind: 'main' }, cwd: '/workspace', hasUI: true, hasPendingMessages: () => false,
     sessionManager: { getSessionId: () => 'one' }, ui: { approve: () => response.promise, notify() {}, setStatus() {} } };
-  auto({ on: handlers.set.bind(handlers), registerCommand() {} } as unknown as ExtensionAPI);
+  auto({ ...capabilities, on: handlers.set.bind(handlers), registerCommand() {} } as unknown as ExtensionAPI);
   const call = { toolCallId: 'id', toolName: 'bash', input: { command: 'rm draft' } };
   const emit = (type: string, event: unknown = {}) => handlers.get(type)!(event, ctx);
   return { response, ctx, call, emit };
 }
+
+test('a final-only host still needs consent unless it explicitly confirms it', async () => {
+  const { emit, call, response } = gate({ supportsFinalToolCall: true });
+  response.resolve('deny');
+  assert.equal((await emit('tool_call_final', call))?.block, true);
+  assert.equal(await emit('tool_call_final', { ...call, humanApproved: true }), undefined);
+});
+
+test('the final hook alone cannot satisfy an explicit request for semantic review', async t => {
+  const previous = process.env.OMP_AUTO_CONTEXT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.OMP_AUTO_CONTEXT;
+    else process.env.OMP_AUTO_CONTEXT = previous;
+  });
+  process.env.OMP_AUTO_CONTEXT = 'auto';
+  const { emit } = gate({ supportsFinalToolCall: true });
+  assert.equal((await emit('tool_call', { toolName: 'read', input: { path: 'test' } }))?.block, true);
+});
 
 for (const boundary of ['session_switch', 'session_tree', 'session_branch', 'session_clear', 'session_compact',
   'session_shutdown', 'input', 'cwd', 'queued', 'command', 'toolCallId', 'agent']) {

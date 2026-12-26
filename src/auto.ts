@@ -10,7 +10,8 @@ type CheckInput = {
 };
 type ShadowOutcome = 'allow' | 'ask' | 'deny' | 'timeout' | 'failure' | 'cancelled' | 'busy';
 interface CompatibleHost {
-  finalToolCallVersion: 1;
+  supportsFinalToolCall: true;
+  supportsAutoReview?: true;
   on(event: 'tool_call_final', handler: (input: CheckInput, ctx: ExtensionContext) => Promise<{ block: boolean; reason: string } | undefined>): void;
   on(event: 'tool_shadow', handler: (result: { decision: ShadowOutcome; durationMs: number }) => void): void;
 }
@@ -38,11 +39,11 @@ export default function auto(omp: ExtensionAPI): void {
   const once = t('Allow once', 'Разрешить один раз');
   let rule: ReturnType<typeof operatorRules>;
   const contextMode = process.env.OMP_AUTO_CONTEXT ?? 'shadow';
-  const host = 'finalToolCallVersion' in omp && omp.finalToolCallVersion === 1
+  const host = 'supportsFinalToolCall' in omp && omp.supportsFinalToolCall === true
     ? omp as unknown as CompatibleHost : undefined;
   const semantic = contextMode === 'auto';
   const shadow = process.env.OMP_AUTO_SHADOW_MODEL === '1';
-  if ((semantic || shadow) && (!host || (semantic && shadow))) {
+  if ((semantic || shadow) && (!host?.supportsAutoReview || (semantic && shadow))) {
     const reason = t('Use the compatible OMP host and choose either auto or model shadow.',
       'Нужен совместимый OMP. Выберите либо auto, либо теневой режим модели.');
     omp.on('session_start', (_, ctx) => { ctx.ui.notify(`omp-auto: ${reason}`, 'error'); });
@@ -64,8 +65,8 @@ export default function auto(omp: ExtensionAPI): void {
   const intent = new Intent();
   const refusals = new Refusals();
   const enforce = contextMode === 'enforce';
-  const reviewingNow = (ctx: ExtensionContext) => host !== undefined &&
-    (ctx as ExtensionContext & { currentApprovalMode?(): string }).currentApprovalMode?.() === 'auto-review';
+  const reviewingNow = (ctx: ExtensionContext) => host?.supportsAutoReview === true &&
+    (ctx as ExtensionContext & { getApprovalMode?(): string }).getApprovalMode?.() === 'auto-review';
   const mode = (ctx: ExtensionContext) => reviewingNow(ctx) ? 'auto · /auto-review status'
     : enforce ? 'critical + context' : 'critical only';
   const reviews = new Map<string, number>();
@@ -199,7 +200,7 @@ export default function auto(omp: ExtensionAPI): void {
       if (ctx.hasUI) ctx.ui.notify(`omp-auto: ${reason}. ${t('Call blocked.', 'Вызов остановлен.')}`, 'warning');
       return block(t('Preserve the original data. Continue the permitted work or describe the proposed changes', 'Сохрани исходные данные. Продолжи разрешённую часть задачи или покажи предложенные изменения текстом'));
     }
-    if (event.humanApproved) {
+    if (host && event.humanApproved === true) {
       refusals.progress();
       approved++;
       return;
