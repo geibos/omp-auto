@@ -51,3 +51,48 @@ The extension SHALL choose a single veto hook from the host's advertised capabil
 #### Scenario: Runtime override
 - **WHEN** auto-approve overrides the configured approval mode
 - **THEN** the session mode getter reports yolo
+
+### Requirement: Portable review policy
+The extension SHALL evaluate a supplied context and model response without invoking tools. The policy MUST preserve explicit constraints, vetoes and the shared deadline across assessments.
+
+#### Scenario: Unresolved high risk
+- **WHEN** triage reports high risk without a veto or constraint
+- **THEN** only a full assessment with sufficient authorization can permit the call
+
+#### Scenario: Ambiguous response
+- **WHEN** a malformed assessment might contain a veto
+- **THEN** the result is a request for human review, not automatic approval
+
+### Requirement: Review fallback
+The extension SHALL use only host-authorized candidates in order within one deadline. It SHALL count switches per session without retaining conversation text.
+
+#### Scenario: A slow primary
+- **WHEN** the primary misses its share of time
+- **THEN** the next route receives the remaining time and a full assessment does not return to the failed route
+
+#### Scenario: No answer or cancellation
+- **WHEN** no route can respond
+- **THEN** the review requires a human decision; caller cancellation instead interrupts review without another attempt
+
+#### Scenario: Final answer
+- **WHEN** a reviewer returns a veto or a confirmation requirement
+- **THEN** the chain does not seek another opinion
+
+### Requirement: Operator-selected reviewer
+Only an operator-selected, loaded and active extension SHALL replace native review. The host MUST preserve mandatory controls, mask the context, constrain model access and reject stale approvals.
+
+#### Scenario: Registered but not selected
+- **WHEN** a policy registers without operator selection
+- **THEN** only the built-in reviewer is invoked
+
+#### Scenario: Selected policy
+- **WHEN** the selected policy reviews an eligible call
+- **THEN** it uses host-authorized model routes once per assessment and the broker accepts one decision without a second reviewer
+
+#### Scenario: Selected policy is unavailable
+- **WHEN** the selected extension is missing, suspended or unable to decide
+- **THEN** approval requires a person and the call is refused without a UI
+
+#### Scenario: Mandatory confirmation
+- **WHEN** operator policy requires a human decision
+- **THEN** the registered policy cannot replace that confirmation

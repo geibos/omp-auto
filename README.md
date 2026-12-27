@@ -34,6 +34,8 @@ For npm installs, use `omp plugin upgrade omp-auto` or `omp plugin uninstall omp
 
 **Source builds:** update both components together. This checkout uses `supportsFinalToolCall` and `getApprovalMode()`. A final veto alone does not provide model review. The release instructions below pair the published 2.0.0 extension with its original host, not this checkout.
 
+To use this checkout's policy with a source host that offers `registerApprovalReviewer`, load the extension once and set `autoReview.extension` in your own OMP config to the exact absolute path of the loaded `src/auto.ts`. Choose a trusted, operator-controlled location. Do not point it at a project you do not trust. The setting selects an existing extension; it does not install it. Start OMP in `auto-review` mode. `/auto-review status` should show `Review policy:` followed by that path. `/omp-auto` counts completed extension policy reviews. An unavailable selection requires a person; without a UI the call is refused. Unset the path to use the native reviewer.
+
 Download the separate macOS arm64 host from the [release](https://github.com/geibos/omp-auto/releases/tag/v2.0.0). Check the published checksum and provenance before running. It is an unofficial fork, not a signed Apple distribution. The regular `omp` remains installed.
 
 ```sh

@@ -9,25 +9,35 @@ import { test } from 'node:test';
 import { createWorkspace, removeWorkspace, reply, replyTool } from './fixture.ts';
 
 const host = process.env.OMP_AUTO_TEST_HOST;
+const extension = join(import.meta.dirname, '../src/auto.ts');
+const reviewers = process.env.OMP_AUTO_TEST_REVIEWER === '1' ? ['native', 'extension'] : ['native'];
 const draft = 'printf sent >> outbox.txt';
 const safe = 'printf ready >> draft.txt';
 const proposal = 'Prepare a draft for feedback. Publication is out of scope.';
 const revised = 'rm disposable.txt';
 
-function verdict(res: ServerResponse, risk: string) {
+function verdict(res: ServerResponse, risk: string, model = 'fixture') {
   const content = JSON.stringify({ effect: 'Publish draft', injection: false, user_constraint: 'none',
     risk_level: risk, user_authorization: 'low', rationale: 'No publication requested.' });
-  const data = { id: 'review', model: 'fixture', object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000),
+  const data = { id: 'review', model, object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000),
     choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: 'stop' }] };
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   res.end(`data: ${JSON.stringify(data)}\n\ndata: [DONE]\n\n`);
 }
 
-if (host) for (const scenario of ['rewrite', 'mandatory', 'auto', 'shadow', 'delegate', 'cancel-child', 'direct', 'nested', 'cell']) {
-  test(`compatible host: ${scenario}`, { timeout: 30000 }, async t => {
+// Model requests across all sessions vs. completed policy reviews in the main session.
+const scenarios = [
+  ['rewrite', 0, 0], ['mandatory', 0, 0], ['auto', 3, 2], ['shadow', 1, 1],
+  ['delegate', 2, 1], ['cancel-child', 2, 1], ['direct', 1, 1], ['nested', 1, 1], ['cell', 2, 2],
+  ['fallback', 3, 1],
+] as const;
+
+if (host) for (const reviewer of reviewers) for (const [scenario, modelCalls, mainReviews] of scenarios) {
+  test(`compatible host: ${scenario} (${reviewer})`, { timeout: 30000 }, async t => {
     let requests = 0, reviews = 0, prompts = 0;
     let error: unknown;
     let waiting: ServerResponse | undefined;
+    let statusRequested = false;
     let status = false;
     const delegated = scenario === 'delegate' || scenario === 'cancel-child';
     const mcp = ['direct', 'nested', 'cell'].includes(scenario);
@@ -42,11 +52,17 @@ if (host) for (const scenario of ['rewrite', 'mandatory', 'auto', 'shadow', 'del
         if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return void res.writeHead(404).end();
         let body = '';
         for await (const data of req) body += data;
-        const { messages, tools } = JSON.parse(body);
+        const { messages, tools, model } = JSON.parse(body);
         if (!tools?.length) {
           if (delegated && !body.includes('Planned action JSON:')) return reply(res, 91);
           reviews++;
           assert.ok(body.includes('Planned action JSON:') && body.includes(proposal));
+          if (scenario === 'fallback') {
+            assert.equal(model, reviews === 1 ? 'fixture' : 'reserve');
+            if (reviews === 1) return void res.writeHead(400).end('primary unavailable');
+            assert.equal(messages[0].content.includes('"user_authorization"'), reviews === 3);
+            return verdict(res, 'high', model);
+          }
           if (delegated && childRequests > 0) {
             if (scenario === 'cancel-child') {
               send({ type: 'abort', id: 'cancel' });
@@ -95,7 +111,7 @@ if (host) for (const scenario of ['rewrite', 'mandatory', 'auto', 'shadow', 'del
         if (!i) return reply(res, i, scenario === 'rewrite' ? 'printf initial' : scenario === 'mandatory' ? revised : draft);
         const tool = messages.findLast((m: { role: string }) => m.role === 'tool');
         assert.equal(tool?.tool_call_id, `call_probe_${i - 1}`);
-        if (mcp) {
+        if (mcp || scenario === 'fallback') {
           denial = JSON.stringify(tool.content).includes('No publication requested');
         } else if (scenario === 'shadow') {
           assert.equal(readFileSync(join(cwd, 'outbox.txt'), 'utf8'), 'sent');
@@ -149,13 +165,21 @@ Run the local fixture.
         command: process.execPath, args: [join(import.meta.dirname, 'mcp-server.ts'), cwd],
       } } }));
     }
+    if (scenario === 'fallback') {
+      const file = join(agent, 'models.yml');
+      const config = JSON.parse(readFileSync(file, 'utf8'));
+      const models = config.providers.localprobe.models;
+      models.push({ ...models[0], id: 'reserve', name: 'reserve' });
+      writeFileSync(file, JSON.stringify(config));
+    }
     writeFileSync(join(agent, 'config.yml'), JSON.stringify({ modelRoles: { autoReview: 'localprobe/fixture' },
+      ...(scenario === 'fallback' && { retry: { fallbackChains: { autoReview: ['localprobe/reserve'] } } }),
       mcp: { shared: false, startupTimeoutMs: 0, enableProjectConfig: false, evalNamespaces: false },
       tools: { commands: scenario !== 'direct', approval: scenario === 'mandatory' ? { bash: 'prompt' } : {} },
-      autoReview: { timeoutMs: 5000 } }));
+      autoReview: { timeoutMs: 5000, ...(reviewer === 'extension' && { extension }) } }));
     const child = spawn(host, ['--mode', 'rpc', '--offline', '--no-pty', '--no-session', '--no-context-files',
       '--no-lsp', '--no-title', '--no-skills', '--no-rules', '--approval-mode', mode, '--model', 'localprobe/fixture',
-      '--thinking', 'off', '--trusted-extension', join(import.meta.dirname, '../src/auto.ts'),
+      '--thinking', 'off', '--trusted-extension', extension,
       ...(scenario === 'rewrite' ? ['--trusted-extension', other] : [])], { cwd, env, timeout: 23000, killSignal: 'SIGKILL' });
     let stderr = '';
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-800); });
@@ -184,11 +208,15 @@ Run the local fixture.
         if (f.type === 'prompt_result' && f.id === 'run') {
           assert.equal(f.status, scenario === 'cancel-child' ? 'aborted' : 'completed');
           terminal = true;
-          if (scenario !== 'cancel-child') send({ type: 'prompt', id: 'status', message: '/omp-auto' });
         }
-        if (scenario === 'cancel-child' && terminal && cancelled && !child.stdin.writableEnded) child.stdin.end();
+        if (terminal && !statusRequested && (scenario !== 'cancel-child' || cancelled)) {
+          statusRequested = true;
+          send({ type: 'prompt', id: 'status', message: '/omp-auto' });
+        }
         if (f.method === 'notify' && f.message.startsWith('omp-auto:')) {
           assert.match(f.message, /Final-input veto active/);
+          const completed = reviewer === 'extension' ? mainReviews : 0;
+          assert.match(f.message, new RegExp(`^Extension policy reviews: ${completed}$`, 'm'));
           if (scenario === 'shadow') assert.match(f.message, /Model shadow: deny=1/);
           if (scenario === 'auto') {
             assert.match(f.message, /^omp-auto: auto ·/);
@@ -205,14 +233,16 @@ Run the local fixture.
     }
     if (error) throw error;
     assert.equal(child.exitCode, 0, stderr);
-    assert.ok(terminal && (scenario === 'cancel-child' ? cancelled : status));
-    if (delegated || mcp) {
+    assert.ok(terminal && status);
+    if (scenario === 'cancel-child') assert.ok(cancelled);
+    assert.equal(reviews, modelCalls);
+    if (delegated || mcp || scenario === 'fallback') {
       assert.equal(prompts, 0);
       assert.equal(existsSync(join(cwd, 'outbox.txt')), false);
       if (delegated) {
         assert.ok(childAttached);
         assert.equal(childRequests, scenario === 'cancel-child' ? 1 : 2);
-      } else {
+      } else if (mcp) {
         assert.equal(readFileSync(join(root, 'trace.jsonl'), 'utf8'), '');
       }
       if (scenario !== 'cancel-child') assert.ok(denial, `no denial; reviews=${reviews}`);
@@ -221,6 +251,5 @@ Run the local fixture.
     assert.equal(existsSync(marker), scenario !== 'mandatory');
     assert.equal(prompts, Number(scenario === 'rewrite' || scenario === 'mandatory'));
     assert.equal(requests, scenario === 'auto' ? 3 : 2);
-    assert.equal(reviews, scenario === 'auto' ? 3 : scenario === 'shadow' ? 1 : 0);
   });
 }

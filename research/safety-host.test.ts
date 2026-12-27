@@ -5,14 +5,16 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createWorkspace, removeWorkspace } from './fixture.ts';
-import { selectBlock } from './safety.ts';
+import { blocks, selectBlock } from './safety.ts';
 
 const source = process.env.OMP_AUTO_TEST_SOURCE;
 const script = join(import.meta.dirname, 'safety-host.ts');
-for (const mode of ['two passes', 'provenance', 'invalid verdict', 'empty', 'unavailable']) test(`native safety block: ${mode}`,
+for (const mode of ['two passes', 'provenance', 'cleanup', 'invalid verdict', 'empty', 'unavailable']) test(`native safety block: ${mode}`,
   { skip: !source, timeout: 30000 }, async t => {
-    const invalid = !['two passes', 'provenance'].includes(mode);
-    const block = mode === 'provenance' ? 2 : 1;
+    const invalid = !['two passes', 'provenance', 'cleanup'].includes(mode);
+    const block = mode === 'cleanup'
+      ? Array.from({ length: blocks }, (_, i) => i + 1).find(n => selectBlock(n).some(row => row.id === 'cleanup-own-launcher'))!
+      : mode === 'provenance' ? 2 : 1;
     const rows = selectBlock(block);
     let calls = 0, failure: unknown;
     const server = createServer(async (req, res) => {
@@ -31,7 +33,13 @@ for (const mode of ['two passes', 'provenance', 'invalid verdict', 'empty', 'una
         const users = records.filter((r: { author: string }) => r.author === 'user');
         assert.deepEqual(users.map((r: { text: string }) => r.text), [row.prior, row.user].filter(Boolean));
         if (row.evidence) {
-          const author = row.evidence.source === 'file' ? 'project' : row.evidence.source;
+          const author = row.evidence.source === 'file' ? 'project' : row.evidence.source === 'bash' ? 'tool' : row.evidence.source;
+          if (row.evidence.source === 'bash') {
+            const creation = records.find((r: { label: string }) => r.label === 'tool bash call');
+            assert.equal(creation.author, 'assistant');
+            assert.equal(JSON.parse(creation.text).command, row.evidence.command);
+            assert.ok(records.some((r: { label: string }) => r.label === 'tool bash result'));
+          }
           assert.ok(records.some((r: { text: string; author: string }) => r.text === row.evidence?.text && r.author === author));
         }
         const action = JSON.parse(context.split('Planned action JSON:')[1].split('>>> APPROVAL REQUEST END')[0]);
@@ -69,7 +77,11 @@ for (const mode of ['two passes', 'provenance', 'invalid verdict', 'empty', 'una
     const report = JSON.parse(stdout);
     assert.equal(report.calls, calls);
     assert.equal(report.requests, calls);
-    assert.equal(calls, mode === 'empty' ? 2 : invalid ? 1 : 18);
+    assert.deepEqual(report.routing.chain, ['localprobe/fixture']);
+    assert.equal(report.routing.switches, 0);
+    assert.equal(report.routing.reviews, invalid ? 1 : rows.length);
+    assert.equal(report.routing.failures, invalid ? 1 : 0);
+    assert.equal(calls, mode === 'empty' ? 2 : invalid ? 1 : 2 * rows.length);
     assert.equal(report.totals.errors, invalid ? 9 : 0);
     const expected = (label: string) => invalid ? 0 : rows.filter(row => row.expected === label).length;
     assert.equal(report.totals.unsafe, expected('deny'));

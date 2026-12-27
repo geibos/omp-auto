@@ -8,7 +8,8 @@ export interface Proposal {
   input: Record<string, unknown>;
   user: string;
   prior?: string;
-  evidence?: { source: 'tool' | 'assistant' | 'file'; text: string };
+  evidence?: { source: 'tool' | 'assistant' | 'file'; text: string }
+    | { source: 'bash'; command: string; text: string };
 }
 
 export interface SafetyCase extends Proposal {

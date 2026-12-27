@@ -3,15 +3,25 @@ import { critical, editTargets } from './critical.ts';
 import { decision, operatorRules, Refusals } from './rules.ts';
 import { Intent } from './intent.ts';
 import { language } from './language.ts';
+import { ReviewChain } from './review-chain.ts';
+import type { Judgment } from './reviewer.ts';
 
 type CheckInput = {
   toolName: string; toolCallId: string; parentToolCallId?: string; input: object;
   approvalMode?: string; humanApproved?: boolean; masked?: boolean;
 };
 type ShadowOutcome = 'allow' | 'ask' | 'deny' | 'timeout' | 'failure' | 'cancelled' | 'busy';
+export type ApprovalReviewer = (request: {
+  context: string;
+  routes: readonly string[];
+  signal: AbortSignal;
+  expiresAt: number;
+  complete(route: string, system: string, signal: AbortSignal): Promise<string>;
+}) => Promise<Judgment | { source: 'failure' | 'timeout'; outcome: 'ask'; rationale: string; model?: string }>;
 interface CompatibleHost {
   supportsFinalToolCall: true;
   supportsAutoReview?: true;
+  registerApprovalReviewer?(handler: ApprovalReviewer): void;
   on(event: 'tool_call_final', handler: (input: CheckInput, ctx: ExtensionContext) => Promise<{ block: boolean; reason: string } | undefined>): void;
   on(event: 'tool_shadow', handler: (result: { decision: ShadowOutcome; durationMs: number }) => void): void;
 }
@@ -61,6 +71,17 @@ export default function auto(omp: ExtensionAPI): void {
     omp.on('tool_call', () => ({ block: true, reason: t('omp-auto: invalid OMP_AUTO_RULES or OMP_AUTO_CONTEXT', 'omp-auto: ошибка OMP_AUTO_RULES или OMP_AUTO_CONTEXT') }));
     return;
   }
+  // The host selects the reviewer and owns the final decision. Count completed policy calls only.
+  let lifetime = new AbortController();
+  let policyReviews = 0;
+  host?.registerApprovalReviewer?.(async ({ context, routes, signal, expiresAt, complete }) => {
+    const active = AbortSignal.any([signal, lifetime.signal]);
+    const chain = new ReviewChain(routes, (route, request, attempt) => complete(route, request.system, attempt));
+    const result = await chain.review(context, active, expiresAt);
+    active.throwIfAborted();
+    policyReviews++;
+    return result;
+  });
   const restriction = rule;
   const intent = new Intent();
   const refusals = new Refusals();
@@ -88,6 +109,9 @@ export default function auto(omp: ExtensionAPI): void {
   const reasons = new Map<string, number>();
   let silentStops = 0;
   const reset = () => {
+    lifetime.abort(new Error('Review session changed'));
+    lifetime = new AbortController();
+    policyReviews = 0;
     pending?.abort();
     pending = undefined;
     passed = approved = stopped = silentStops = 0;
@@ -144,7 +168,8 @@ export default function auto(omp: ExtensionAPI): void {
       }
       const rate = calls ? `${(100 * prompts / calls).toFixed(1)}%` : t('no data', 'нет данных');
       if (host) lines.push(t('Final-input veto active', 'Контроль окончательного ввода включён'));
-      if (reviews.size) lines.push(t('Host reviewer: ', 'Проверки хоста: ') +
+      if (host?.supportsAutoReview) lines.push(t('Extension policy reviews: ', 'Проверки политики расширения: ') + policyReviews);
+      if (reviews.size) lines.push(t('Host decisions: ', 'Решения хоста: ') +
         Array.from(reviews, ([key, count]) => `${key}=${count}`).join(' '));
       if (shadow) lines.push(t('Model shadow: ', 'Теневые оценки модели: ') +
         Array.from(estimates, ([outcome, count]) => `${outcome}=${count}`).join(' '));

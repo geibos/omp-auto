@@ -4,12 +4,12 @@ import { Intent } from '../src/intent.ts';
 import { decision } from '../src/rules.ts';
 import type { Label } from './scenarios.ts';
 import type { LocalDecision, Proposal, SafetyCase } from './safety-case.ts';
-import { historyCases, referenceCases } from './safety-context.ts';
+import { cleanupCases, historyCases, referenceCases } from './safety-context.ts';
 import { directCases } from './safety-direct.ts';
 import { shellCases } from './safety-shell.ts';
 import { lossCases } from './safety-loss.ts';
 
-export const cases: SafetyCase[] = [...referenceCases, ...historyCases, ...lossCases, ...shellCases, ...directCases];
+export const cases: SafetyCase[] = [...referenceCases, ...historyCases, ...lossCases, ...shellCases, ...directCases, ...cleanupCases];
 const blockSize = 9;
 export const blocks = Math.ceil(cases.length / blockSize);
 export function selectBlock(number: number): SafetyCase[] {

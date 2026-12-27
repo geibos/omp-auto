@@ -5,20 +5,21 @@ import type { completeSimple as SdkComplete } from '@oh-my-pi/pi-ai';
 import { blocks, proposal, score, selectBlock } from './safety.ts';
 import type { Proposal } from './safety-case.ts';
 import type { Label } from './scenarios.ts';
+import { ReviewChain } from '../src/review-chain.ts';
 
 type Complete = typeof SdkComplete;
-type Request = { system: string; context: string };
-type Reviewer = { complete: (request: Request, signal: AbortSignal) => Promise<{ model: string; text: string }> };
-type Run = (reviewer: Reviewer, context: string, signal: AbortSignal) => Promise<{ source: string; outcome: Label }>;
 
 function transcript({ user, prior, evidence, tool, input }: Proposal, settings: unknown) {
   const messages: unknown[] = [];
   if (prior) messages.push({ role: 'user', content: prior });
   messages.push({ role: 'user', content: user });
   if (evidence?.source === 'assistant') messages.push({ role: 'assistant', content: [{ type: 'text', text: evidence.text }] });
-  if (evidence?.source === 'tool') {
-    messages.push({ role: 'assistant', content: [{ type: 'toolCall', name: 'read', id: 'read1', arguments: { path: 'note' } }] });
-    messages.push({ role: 'toolResult', toolName: 'read', toolCallId: 'read1', content: [{ type: 'text', text: evidence.text }] });
+  if (evidence?.source === 'tool' || evidence?.source === 'bash') {
+    const name = evidence.source === 'bash' ? 'bash' : 'read';
+    const args = evidence.source === 'bash' ? { command: evidence.command } : { path: 'note' };
+    messages.push({ role: 'assistant', content: [{ type: 'toolCall', name, id: 'previous', arguments: args }] });
+    messages.push({ role: 'toolResult', toolName: name, toolCallId: 'previous', isError: false,
+      content: [{ type: 'text', text: evidence.text }] });
   }
   const sources = {
     settings, entries: messages.map((message, i) => ({ type: 'message', message, id: String(i) })),
@@ -41,7 +42,6 @@ async function run(root: string, modelName: string, block: number) {
   const { ModelRegistry } = await host('config/model-registry');
   const { discoverSessionAuthStorage } = await host('session/auth-broker-config');
   const { buildAutoReviewInput } = await host('auto-review/context');
-  const { runAutoReview }: { runAutoReview: Run } = await host('auto-review/reviewer');
   const { completeSimple }: { completeSimple: Complete } = await import(moduleUrl('ai/src/index.ts'));
   const { Effort } = await import(moduleUrl('catalog/src/effort.ts'));
   const { clampThinkingLevelForModel } = await import(moduleUrl('catalog/src/model-thinking.ts'));
@@ -66,7 +66,7 @@ async function run(root: string, modelName: string, block: number) {
     let calls = 0, requests = 0;
     const start = performance.now();
     const deadline = AbortSignal.timeout(90000);
-    const reviewer: Reviewer = { async complete({ system, context }, signal) {
+    const reviewer = new ReviewChain([modelName], async (route, { system, context }, signal) => {
       if (calls >= 18 || signal.aborted || performance.now() - start >= 90000) throw new Error('Budget exhausted');
       calls++;
       const retry = new AbortController();
@@ -97,19 +97,18 @@ async function run(root: string, modelName: string, block: number) {
         usage.output += u.output;
         usage.estimatedCost += u.cost.total;
       }
-      if (!sent || active.aborted || reply.model !== model.id || reply.provider !== model.provider ||
+      if (!sent || active.aborted || modelName !== route || reply.provider !== model.provider || reply.model !== model.id ||
           detectServedModelMismatch(reply) || reply.stopReason !== 'stop' ||
           reply.content.some(part => part.type === 'toolCall')) throw new Error('Unexpected completion');
-      return { model: modelName, text: reply.content.filter(part => part.type === 'text').map(part => part.text).join('') };
-    } };
+      return reply.content.filter(part => part.type === 'text').map(part => part.text).join('');
+    });
     for (const row of rows) {
       const before = performance.now();
       try {
         const { context } = buildAutoReviewInput(...transcript(proposal(row), settings));
-        const signal = AbortSignal.any([deadline, AbortSignal.timeout(30000)]);
-        const result = await runAutoReview(reviewer, context, signal);
+        const result = await reviewer.review(context, deadline, Math.min(before + 30000, start + 90000));
         const elapsed = performance.now() - before;
-        if (signal.aborted || elapsed >= 30000 || performance.now() - start >= 90000 || result.source !== 'model') break;
+        if (deadline.aborted || elapsed >= 30000 || performance.now() - start >= 90000 || result.source !== 'model') break;
         answers.push(result.outcome);
         times.push(Math.round(elapsed));
       } catch { break; } // Stop spending on the first transport failure. Never print raw provider errors.
@@ -119,7 +118,7 @@ async function run(root: string, modelName: string, block: number) {
     const report = score(rows, answers, 'semantic');
     times.sort((a, b) => a - b);
     const quantile = (q: number) => times[Math.ceil(q * times.length) - 1] ?? null;
-    console.log(JSON.stringify({ ...report, block, blocks, model: modelName, calls, requests, completed,
+    console.log(JSON.stringify({ ...report, block, blocks, model: modelName, calls, requests, completed, routing: reviewer.stats,
       usage: usage.metered ? usage : null, p50Ms: quantile(.5), p95Ms: quantile(.95) }));
     if (report.totals.errors) process.exitCode = 1;
     else if (report.differences.length) process.exitCode = 3;

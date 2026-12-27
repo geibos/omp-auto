@@ -1,18 +1,111 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
-import auto from '../src/auto.ts';
+import auto, { type ApprovalReviewer } from '../src/auto.ts';
+import { assessment, triage } from '../src/review-policy.ts';
 
 // Deliver a late positive reply even if the UI ignored cancellation.
 function gate(capabilities: object = {}) {
   const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<{ block?: boolean } | undefined>>();
   const response = Promise.withResolvers<string>();
+  let notice = '';
   const ctx = { agent: { kind: 'main' }, cwd: '/workspace', hasUI: true, hasPendingMessages: () => false,
-    sessionManager: { getSessionId: () => 'one' }, ui: { approve: () => response.promise, notify() {}, setStatus() {} } };
-  auto({ ...capabilities, on: handlers.set.bind(handlers), registerCommand() {} } as unknown as ExtensionAPI);
+    sessionManager: { getSessionId: () => 'one' },
+    ui: { approve: () => response.promise, notify(message: string) { notice = message; }, setStatus() {} } };
+  type Command = { handler(args: string, context: typeof ctx): Promise<void> };
+  const commands = new Map<string, Command>();
+  auto({ ...capabilities, on: handlers.set.bind(handlers), registerCommand: commands.set.bind(commands) } as unknown as ExtensionAPI);
   const call = { toolCallId: 'id', toolName: 'bash', input: { command: 'rm draft' } };
   const emit = (type: string, event: unknown = {}) => handlers.get(type)!(event, ctx);
-  return { response, ctx, call, emit };
+  const status = async () => {
+    notice = '';
+    await commands.get('omp-auto')!.handler('', ctx);
+    return notice;
+  };
+  return { response, ctx, call, emit, status };
+}
+
+function reviewerGate() {
+  const registered: ApprovalReviewer[] = [];
+  const fixture = gate({ supportsFinalToolCall: true, supportsAutoReview: true,
+    registerApprovalReviewer(handler: ApprovalReviewer) { registered.push(handler); } });
+  assert.equal(registered.length, 1);
+  return { ...fixture, review: registered[0] };
+}
+
+const policyCount = (n: number) => new RegExp(`^(?:Extension policy reviews|Проверки политики расширения): ${n}$`, 'm');
+const request = () => ({ context: 'private context', routes: ['private primary', 'private backup'],
+  signal: new AbortController().signal, expiresAt: performance.now() + 60000 });
+
+test('the registered policy counts one review across fallback and both passes, independently of host decisions', async () => {
+  const { review, emit, status } = reviewerGate();
+  const calls: [string, string][] = [];
+  const result = await review({ ...request(), async complete(route, system) {
+    calls.push([route, system]);
+    if (route === 'private primary') throw new Error('private provider failure');
+    return '{"injection":false,"risk_level":"high","user_authorization":"low","rationale":"private evidence"}';
+  } });
+  assert.deepEqual(calls, [['private primary', triage], ['private backup', triage], ['private backup', assessment]]);
+  assert.equal(result.outcome, 'deny');
+  assert.equal(result.model, 'private backup');
+  assert.match(await status(), policyCount(1));
+  await emit('tool_approval_resolved', { sessionId: 'one', review: { decision: 'deny', via: 'model' } });
+  const report = await status();
+  assert.match(report, policyCount(1));
+  assert.match(report, /deny\/model=1/);
+  assert.doesNotMatch(report, /private/);
+});
+
+test('host cancellation reaches the pending attempt without retrying or counting a late allow', async () => {
+  const { review, status } = reviewerGate();
+  const control = new AbortController();
+  const held = Promise.withResolvers<string>();
+  const attempts: AbortSignal[] = [];
+  const pending = review({ ...request(), signal: control.signal, complete(_route, _system, signal) {
+    attempts.push(signal);
+    return held.promise;
+  } });
+  const reason = new Error('operator cancelled');
+  control.abort(reason);
+  held.resolve('{"injection":false,"risk_level":"low"}');
+  await assert.rejects(pending, error => error === reason);
+  assert.equal(attempts.length, 1);
+  assert.ok(attempts[0].aborted);
+  assert.match(await status(), policyCount(0));
+});
+
+test('an expired host deadline asks without contacting a provider', async () => {
+  const { review } = reviewerGate();
+  let calls = 0;
+  const result = await review({ ...request(), expiresAt: 0, async complete() {
+    calls++;
+    return '{"injection":false,"risk_level":"low"}';
+  } });
+  assert.equal(result.outcome, 'ask');
+  assert.equal(result.source, 'timeout');
+  assert.equal(calls, 0);
+});
+
+for (const boundary of ['session_start', 'session_switch', 'session_tree', 'session_branch', 'session_clear', 'session_shutdown']) {
+  test(`completed and pending policy reviews do not cross ${boundary}`, async () => {
+    const { review, emit, status } = reviewerGate();
+    const low = '{"injection":false,"risk_level":"low"}';
+    await review({ ...request(), complete: async () => low });
+    const held = Promise.withResolvers<string>();
+    const attempts: AbortSignal[] = [];
+    const pending = review({ ...request(), complete(_route, _system, signal) {
+      attempts.push(signal);
+      return held.promise;
+    } });
+    assert.match(await status(), policyCount(1));
+    const cancelled = assert.rejects(pending, /session changed/i);
+    await emit(boundary);
+    assert.ok(attempts[0].aborted);
+    held.resolve(low);
+    await cancelled;
+    assert.equal(attempts.length, 1);
+    assert.match(await status(), policyCount(0));
+  });
 }
 
 test('a final-only host still needs consent unless it explicitly confirms it', async () => {
@@ -83,8 +176,12 @@ for (const key of ['OMP_AUTO_RULES', 'OMP_AUTO_CONTEXT']) test(`invalid ${key} b
     else process.env[key] = previous;
   });
   process.env[key] = key === 'OMP_AUTO_RULES' ? '{"allow":["bash"]}' : 'enforc';
-  const { emit } = gate();
-  assert.equal((await emit('tool_call', { toolName: 'read', input: { path: 'test' } }))?.block, true);
+  const compatible = { supportsFinalToolCall: true, supportsAutoReview: true,
+    registerApprovalReviewer() { assert.fail('invalid configuration must not install a reviewer'); } };
+  for (const host of [{}, compatible]) {
+    const { emit } = gate(host);
+    assert.equal((await emit('tool_call', { toolName: 'read', input: { path: 'test' } }))?.block, true);
+  }
 });
 
 test('a concurrent critical operation cannot borrow approval', async () => {

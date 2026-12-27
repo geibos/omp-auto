@@ -17,7 +17,11 @@
     "src/critical.ts",
     "src/intent.ts",
     "src/language.ts",
-    "src/rules.ts"
+    "src/rules.ts",
+    "src/reviewer.ts",
+    "src/review-chain.ts",
+    "src/review-policy.ts",
+    "THIRD-PARTY-NOTICES.txt"
   ],
   "omp": {
     "extensions": [
