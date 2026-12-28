@@ -74,6 +74,7 @@ if (process.versions.bun && root) {
     assert.ok(isAbsolute(root), 'OMP_AUTO_HOST_SOURCE must be an absolute checkout path');
     const url = pathToFileURL(join(root, 'packages/coding-agent/src/auto-review/reviewer.ts'));
     const { runAutoReview: host }: { runAutoReview: Run } = await import(url.href);
+    assert.equal(typeof host, 'function', 'Use the trusted reference checkout cfeeb60c5d, not the extension-only host.');
     // Keep the Bun reviewer boundary and matrix generation out of Node's default test discovery.
     const { runAutoReview: extension } = await import('../src/reviewer.ts');
     const { cases, proposal } = await import('./safety.ts');

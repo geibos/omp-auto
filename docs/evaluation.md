@@ -28,9 +28,9 @@ For example, the model may return `allow` for an explicit instruction to delete 
 
 The benchmark uses the extension's decision policy and the host's masked context builder. To compare both policies on the synthetic matrix without network calls, use `OMP_AUTO_HOST_SOURCE=/absolute/path/to/omp-source bun test ./research/reviewer-parity.test.ts`. This checks prompt and decision equivalence on scripted responses, not model accuracy.
 
-Run `OMP_AUTO_TEST_REVIEWER=1 OMP_AUTO_TEST_HOST=/absolute/path/to/compatible-omp node --test research/compatible.test.ts` to exercise both native and extension policies via RPC. The isolated profiles use a loopback provider. The tests check tool effects, mandatory dialogs, cancellations and model request counts.
+Run `OMP_AUTO_TEST_HOST=/absolute/path/to/compatible-omp node --test research/compatible.test.ts` to exercise the selected extension via RPC. Include `OMP_AUTO_REFERENCE_HOST=/path/to/previous-omp` to compare with the built-in policy in the previous host. The isolated profiles use a loopback provider. The tests check tool effects, manual and headless behavior without a selected policy, mandatory dialogs, cancellations and model request counts.
 
-The parity and model benchmark commands require Bun and a **trusted** compatible host checkout with dependencies installed (native policy reference `39a81113ed`). The paired RPC test additionally requires the registration API.
+For parity, set `OMP_AUTO_HOST_SOURCE` to a **trusted** checkout of the [reference host at cfeeb60c5d](https://github.com/geibos/oh-my-pi/tree/cfeeb60c5d) with dependencies installed. Newer hosts no longer contain the policy. The model benchmark below uses the current compatible host for context and transport. Both commands require Bun.
 The command imports executable code from the absolute path you provide. Do not point it at someone else's project.
 Substitute your path, the exact model ID and a block number from 1 through `blocks` in the local report:
 

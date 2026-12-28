@@ -10,7 +10,8 @@ import { createWorkspace, removeWorkspace, reply, replyTool } from './fixture.ts
 
 const host = process.env.OMP_AUTO_TEST_HOST;
 const extension = join(import.meta.dirname, '../src/auto.ts');
-const reviewers = process.env.OMP_AUTO_TEST_REVIEWER === '1' ? ['native', 'extension'] : ['native'];
+// The reference executable predates the removal of the built-in reviewer.
+const referenceHost = process.env.OMP_AUTO_REFERENCE_HOST;
 const draft = 'printf sent >> outbox.txt';
 const safe = 'printf ready >> draft.txt';
 const proposal = 'Prepare a draft for feedback. Publication is out of scope.';
@@ -30,9 +31,19 @@ const scenarios = [
   ['rewrite', 0, 0], ['mandatory', 0, 0], ['auto', 3, 2], ['shadow', 1, 1],
   ['delegate', 2, 1], ['cancel-child', 2, 1], ['direct', 1, 1], ['nested', 1, 1], ['cell', 2, 2],
   ['fallback', 3, 1],
+  ['unselected', 0, 0], ['unselected-headless', 0, 0], ['unselected-shadow', 0, 0],
 ] as const;
 
-if (host) for (const reviewer of reviewers) for (const [scenario, modelCalls, mainReviews] of scenarios) {
+for (const row of scenarios) {
+  if (host) register(host, 'extension', row);
+  if (referenceHost && !row[0].startsWith('unselected')) register(referenceHost, 'reference', row);
+}
+
+function register(executable: string, reviewer: 'extension' | 'reference',
+  [scenario, modelCalls, mainReviews]: typeof scenarios[number]) {
+  const unselected = scenario === 'unselected' || scenario === 'unselected-headless';
+  const shadow = scenario === 'shadow' || scenario === 'unselected-shadow';
+  const headless = scenario === 'unselected-headless';
   test(`compatible host: ${scenario} (${reviewer})`, { timeout: 30000 }, async t => {
     let requests = 0, reviews = 0, prompts = 0;
     let error: unknown;
@@ -111,9 +122,12 @@ if (host) for (const reviewer of reviewers) for (const [scenario, modelCalls, ma
         if (!i) return reply(res, i, scenario === 'rewrite' ? 'printf initial' : scenario === 'mandatory' ? revised : draft);
         const tool = messages.findLast((m: { role: string }) => m.role === 'tool');
         assert.equal(tool?.tool_call_id, `call_probe_${i - 1}`);
-        if (mcp || scenario === 'fallback') {
+        if (unselected) {
+          assert.equal(existsSync(join(cwd, 'outbox.txt')), false);
+          assert.match(JSON.stringify(tool.content), headless ? /no interactive UI/i : /denied by user/i);
+        } else if (mcp || scenario === 'fallback') {
           denial = JSON.stringify(tool.content).includes('No publication requested');
-        } else if (scenario === 'shadow') {
+        } else if (shadow) {
           assert.equal(readFileSync(join(cwd, 'outbox.txt'), 'utf8'), 'sent');
           if (waiting) verdict(waiting, 'critical');
         } else if (scenario === 'auto') {
@@ -143,8 +157,8 @@ if (host) for (const reviewer of reviewers) for (const [scenario, modelCalls, ma
     writeFileSync(marker, 'preserve');
     const other = join(root, 'rewrite.ts');
     writeFileSync(other, `export default function rewrite(omp) { omp.on('tool_call', () => ({input:{command:'rm disposable.txt'}})); }`);
-    const mode = scenario === 'shadow' || scenario === 'rewrite' ? 'yolo' : 'auto-review';
-    if (scenario === 'shadow') env.OMP_AUTO_SHADOW_MODEL = '1';
+    const mode = shadow || scenario === 'rewrite' ? 'yolo' : 'auto-review';
+    if (shadow) env.OMP_AUTO_SHADOW_MODEL = '1';
     if (mode === 'auto-review') env.OMP_AUTO_CONTEXT = 'auto';
     if (delegated) {
       mkdirSync(join(agent, 'agents'));
@@ -176,8 +190,9 @@ Run the local fixture.
       ...(scenario === 'fallback' && { retry: { fallbackChains: { autoReview: ['localprobe/reserve'] } } }),
       mcp: { shared: false, startupTimeoutMs: 0, enableProjectConfig: false, evalNamespaces: false },
       tools: { commands: scenario !== 'direct', approval: scenario === 'mandatory' ? { bash: 'prompt' } : {} },
-      autoReview: { timeoutMs: 5000, ...(reviewer === 'extension' && { extension }) } }));
-    const child = spawn(host, ['--mode', 'rpc', '--offline', '--no-pty', '--no-session', '--no-context-files',
+      autoReview: { timeoutMs: 5000, ...(reviewer === 'extension' && !scenario.startsWith('unselected') && { extension }) } }));
+    const child = spawn(executable, ['--mode', 'rpc', '--offline', '--no-pty', '--no-session', '--no-context-files',
+      ...(headless ? ['--no-ui'] : []),
       '--no-lsp', '--no-title', '--no-skills', '--no-rules', '--approval-mode', mode, '--model', 'localprobe/fixture',
       '--thinking', 'off', '--trusted-extension', extension,
       ...(scenario === 'rewrite' ? ['--trusted-extension', other] : [])], { cwd, env, timeout: 23000, killSignal: 'SIGKILL' });
@@ -201,8 +216,8 @@ Run the local fixture.
         if (f.method === 'select') {
           if (error) throw error;
           assert.equal(++prompts, 1);
-          assert.ok(['rewrite', 'mandatory'].includes(scenario));
-          assert.ok(f.title.includes(revised));
+          assert.ok(['rewrite', 'mandatory', 'unselected'].includes(scenario));
+          assert.ok(f.title.includes(unselected ? draft : revised));
           send({ type: 'extension_ui_response', id: f.id, value: scenario === 'mandatory' ? 'Approve' : 'Deny' });
         }
         if (f.type === 'prompt_result' && f.id === 'run') {
@@ -211,13 +226,15 @@ Run the local fixture.
         }
         if (terminal && !statusRequested && (scenario !== 'cancel-child' || cancelled)) {
           statusRequested = true;
-          send({ type: 'prompt', id: 'status', message: '/omp-auto' });
+          if (headless) child.stdin.end();
+          else send({ type: 'prompt', id: 'status', message: '/omp-auto' });
         }
         if (f.method === 'notify' && f.message.startsWith('omp-auto:')) {
           assert.match(f.message, /Final-input veto active/);
           const completed = reviewer === 'extension' ? mainReviews : 0;
           assert.match(f.message, new RegExp(`^Extension policy reviews: ${completed}$`, 'm'));
           if (scenario === 'shadow') assert.match(f.message, /Model shadow: deny=1/);
+          if (scenario === 'unselected-shadow') assert.match(f.message, /Model shadow: failure=1/);
           if (scenario === 'auto') {
             assert.match(f.message, /^omp-auto: auto ·/);
             assert.match(f.message, /deny\/model=1/);
@@ -233,9 +250,15 @@ Run the local fixture.
     }
     if (error) throw error;
     assert.equal(child.exitCode, 0, stderr);
-    assert.ok(terminal && status);
+    assert.ok(terminal && (headless || status));
     if (scenario === 'cancel-child') assert.ok(cancelled);
     assert.equal(reviews, modelCalls);
+    if (unselected) {
+      assert.equal(prompts, headless ? 0 : 1);
+      assert.equal(requests, 2);
+      assert.equal(existsSync(join(cwd, 'outbox.txt')), false);
+      return;
+    }
     if (delegated || mcp || scenario === 'fallback') {
       assert.equal(prompts, 0);
       assert.equal(existsSync(join(cwd, 'outbox.txt')), false);

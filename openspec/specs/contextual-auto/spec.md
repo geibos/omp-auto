@@ -79,11 +79,11 @@ The extension SHALL use only host-authorized candidates in order within one dead
 - **THEN** the chain does not seek another opinion
 
 ### Requirement: Operator-selected reviewer
-Only an operator-selected, loaded and active extension SHALL replace native review. The host MUST preserve mandatory controls, mask the context, constrain model access and reject stale approvals.
+Only an operator-selected, loaded and active extension SHALL supply automatic model review. The host MUST preserve mandatory controls, mask the context, constrain model access and reject stale approvals.
 
 #### Scenario: Registered but not selected
-- **WHEN** a policy registers without operator selection
-- **THEN** only the built-in reviewer is invoked
+- **WHEN** a policy registers without operator selection in auto-review mode
+- **THEN** calls requiring review need a human decision and are refused without a UI, without any model request
 
 #### Scenario: Selected policy
 - **WHEN** the selected policy reviews an eligible call
