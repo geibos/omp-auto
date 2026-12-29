@@ -33,14 +33,15 @@ export class Intent {
     this.queued.push({ id: fingerprint(text), rules: constraints(text) });
   }
 
-  deliver(text: string): void {
-    if (!this.queued.length) return;
+  deliver(text: string): boolean {
+    if (!this.queued.length) return false;
     const id = fingerprint(text);
     const index = this.queued.findIndex(item => item.id === id);
-    if (index < 0) return;
+    if (index < 0) return false;
     this.current = this.queued[index].rules;
     // A steer can overtake a follow-up. Keep the still-undelivered restrictions.
     this.queued.splice(index, 1);
+    return true;
   }
 
   invalidate(): void { this.queued.length = 0; }

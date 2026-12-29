@@ -4,6 +4,10 @@
 
 ## Daily use without Smart Approve
 
+### Official OMP 19.8.16 (development branch)
+
+Follow the [stock setup](README.md#contextual-auto-on-stock-omp-19816). Use `ompAuto.mode: shadow` in the personal profile first. The extension uses native prompts and the final input hook. The fork-specific mode below belongs to the older release.
+
 ### Contextual Auto in 2.0
 
 The regular `omp` keeps checks local. Semantic review requires the separate `omp-auto-host` from release 2.0 (an unofficial build for macOS arm64). Verify the SHA-256 checksum before running it. The `--approval-mode auto-review` flag enables this mode, and `OMP_AUTO_CONTEXT=auto` requires a compatible host:

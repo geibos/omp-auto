@@ -169,6 +169,19 @@ test('compaction before delivery preserves the queued operator restriction', asy
   assert.equal((await emit('tool_call', { toolName: 'write', input: { path: 'test' } }))?.block, true);
 });
 
+test('an attachment cannot make a delivered local prohibition disappear', async t => {
+  const previous = process.env.OMP_AUTO_CONTEXT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.OMP_AUTO_CONTEXT;
+    else process.env.OMP_AUTO_CONTEXT = previous;
+  });
+  process.env.OMP_AUTO_CONTEXT = 'enforce';
+  const { emit } = gate();
+  const text = 'Do not write files.';
+  await emit('input', { text, source: 'rpc' });
+  await emit('message_start', { message: { role: 'user', content: [{type:'text', text}, {type:'image'}] } });
+  assert.equal((await emit('tool_call', {toolName:'write', input:{path:'report.txt'}}))?.block, true);
+});
 for (const key of ['OMP_AUTO_RULES', 'OMP_AUTO_CONTEXT']) test(`invalid ${key} blocks rather than silently falling back`, async t => {
   const previous = process.env[key];
   t.after(() => {

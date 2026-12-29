@@ -6,6 +6,9 @@ type ReviewResult = Judgment | { source: 'failure' | 'timeout'; outcome: 'ask'; 
 
 const expired = Symbol('attempt deadline');
 
+// An incomplete or ambiguous reply might contain a veto. Only transport failures may switch routes.
+export class InvalidReviewReply extends Error {}
+
 // A provider may ignore cancellation. Stop waiting independently and discard its late response.
 async function attempt(send: Transport, route: string, request: Request, parent: AbortSignal,
   expiresAt: number, remaining: number): Promise<string> {
@@ -66,7 +69,7 @@ export class ReviewChain {
             return { text, model: route };
           } catch (error) {
             signal.throwIfAborted();
-            if (index + 1 === this.#routes.length) throw error;
+            if (error instanceof InvalidReviewReply || index + 1 === this.#routes.length) throw error;
             if (performance.now() >= expiresAt) throw expired;
             this.#lastFallback = this.#routes[++index];
             this.#counts.switches++;

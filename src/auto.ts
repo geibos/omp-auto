@@ -1,9 +1,11 @@
-import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent';
+import type { ExtensionAPI, ExtensionContext, FinalToolCallEvent } from '@oh-my-pi/pi-coding-agent';
 import { critical, editTargets } from './critical.ts';
 import { decision, operatorRules, Refusals } from './rules.ts';
 import { Intent } from './intent.ts';
 import { language } from './language.ts';
 import { ReviewChain } from './review-chain.ts';
+import { createStockChain, stockMode } from './stock-model.ts';
+import { StockReview } from './stock-review.ts';
 import type { Judgment } from './reviewer.ts';
 
 type CheckInput = {
@@ -51,11 +53,21 @@ export default function auto(omp: ExtensionAPI): void {
   const contextMode = process.env.OMP_AUTO_CONTEXT ?? 'shadow';
   const host = 'supportsFinalToolCall' in omp && omp.supportsFinalToolCall === true
     ? omp as unknown as CompatibleHost : undefined;
-  const semantic = contextMode === 'auto';
-  const shadow = process.env.OMP_AUTO_SHADOW_MODEL === '1';
-  if ((semantic || shadow) && (!host?.supportsAutoReview || (semantic && shadow))) {
-    const reason = t('Use the compatible OMP host and choose either auto or model shadow.',
-      'Нужен совместимый OMP. Выберите либо auto, либо теневой режим модели.');
+  // Only operator settings may opt in to sending context. Project dotenv can populate process.env.
+  let selected: 'auto' | 'shadow' | undefined;
+  let invalidMode = false;
+  if (host && !host.supportsAutoReview) {
+    try {
+      const config = omp.pi?.settings?.grantAuthority?.().getGlobalSettings();
+      if (config) selected = stockMode(config);
+    } catch { invalidMode = true; }
+  }
+  const stock = selected !== undefined;
+  const semantic = selected === 'auto' || contextMode === 'auto';
+  const shadow = selected === 'shadow' || process.env.OMP_AUTO_SHADOW_MODEL === '1';
+  if (invalidMode || ((semantic || shadow) && ((!host?.supportsAutoReview && !stock) || (semantic && shadow)))) {
+    const reason = t('Select one review mode in personal settings (ompAuto.mode: auto or shadow) on a supported OMP.',
+      'Выберите один режим в личных настройках совместимого OMP (ompAuto.mode: auto или shadow).');
     omp.on('session_start', (_, ctx) => { ctx.ui.notify(`omp-auto: ${reason}`, 'error'); });
     omp.on('tool_call', () => ({ block: true, reason: `omp-auto: ${reason}` }));
     return;
@@ -83,16 +95,43 @@ export default function auto(omp: ExtensionAPI): void {
     return result;
   });
   const restriction = rule;
+  let reviewer: StockReview | undefined;
+  let direct = false;
   const intent = new Intent();
   const refusals = new Refusals();
   const enforce = contextMode === 'enforce';
-  const reviewingNow = (ctx: ExtensionContext) => host?.supportsAutoReview === true &&
-    (ctx as ExtensionContext & { getApprovalMode?(): string }).getApprovalMode?.() === 'auto-review';
-  const mode = (ctx: ExtensionContext) => reviewingNow(ctx) ? 'auto · /auto-review status'
-    : enforce ? 'critical + context' : 'critical only';
+  const reviewingNow = (ctx: ExtensionContext) => stock ? semantic : host?.supportsAutoReview === true &&
+    (ctx.getApprovalMode?.() as string | undefined) === 'auto-review';
+  const mode = (ctx: ExtensionContext) => stock && semantic
+    ? `auto · ${ctx.getApprovalMode()}${reviewer?.stats.chain.length ? '' : t(' · manual', ' · вручную')}`
+    : reviewingNow(ctx) ? 'auto · /auto-review status' : enforce ? 'critical + context' : 'critical only';
   const reviews = new Map<string, number>();
+  const recordDenial = (ctx: ExtensionContext) => {
+    if (!refusals.deny()) return;
+    const escalation = t('Repeated denials: stop retrying and ask the operator for clarification', 'Повторные запреты: останови попытки и запроси уточнение у оператора');
+    if (ctx.hasUI) ctx.ui.notify(`omp-auto: ${escalation}`, 'warning');
+    return escalation;
+  };
+  if (stock && semantic) {
+    omp.on('tool_approval_requested', async (event, ctx) => {
+      if (!direct || !reviewer || !event.answerable || event.source !== 'mode' || event.safetyChecks || event.masked !== false ||
+          event.sessionId !== ctx.sessionManager.getSessionId() || ctx.agent.kind !== 'main') return;
+      const name = event.toolName;
+      const risk = critical(name, (event.input ?? {}) as Record<string, unknown>);
+      const local = decision(restriction(name), intent.predict(name, risk), risk);
+      const denied = local
+        ? local.denied && ctx.resolveToolApproval(event.approvalId, 'deny', { reason: translate(local.reason) })
+        : await reviewer.request(event, ctx);
+      if (denied) {
+        brokerDenials++;
+        recordDenial(ctx);
+      }
+    });
+    omp.on('tool_execution_end', event => { reviewer?.finish(event.toolCallId); });
+  }
   if (host) omp.on('tool_approval_resolved', (event, ctx) => {
     if (event.sessionId !== ctx.sessionManager.getSessionId()) return;
+    reviewer?.resolved(event, ctx);
     const { review } = event as typeof event & { review?: { decision: string; via: string } };
     if (!review) return;
     const key = `${review.decision}/${review.via}`;
@@ -108,13 +147,25 @@ export default function auto(omp: ExtensionAPI): void {
   const tools = new Map<string, { calls: number; prompts: number }>();
   const reasons = new Map<string, number>();
   let silentStops = 0;
-  const reset = () => {
+  let brokerDenials = 0;
+  const reset = (event: { type?: string }, ctx: ExtensionContext) => {
+    reviewer?.invalidate();
+    reviewer = undefined;
+    direct = false;
+    if (stock && event.type !== 'session_shutdown') {
+      try {
+        const config = omp.pi.settings.grantAuthority().getGlobalSettings();
+        if (stockMode(config) === selected) reviewer = new StockReview(createStockChain(ctx, config));
+      } catch {
+        ctx.ui.notify(t('omp-auto: reviewer configuration unavailable', 'omp-auto: настройки рецензента недоступны'), 'warning');
+      }
+    }
     lifetime.abort(new Error('Review session changed'));
     lifetime = new AbortController();
     policyReviews = 0;
     pending?.abort();
     pending = undefined;
-    passed = approved = stopped = silentStops = 0;
+    passed = approved = stopped = silentStops = brokerDenials = 0;
     tools.clear();
     reasons.clear();
     estimates.clear();
@@ -126,8 +177,8 @@ export default function auto(omp: ExtensionAPI): void {
   const status = (ctx: ExtensionContext) => {
     if (ctx.hasUI && ctx.agent.kind === 'main') ctx.ui.setStatus('omp-auto', `omp-auto · ${mode(ctx)}`);
   };
-  omp.on('session_start', (_, ctx) => {
-    reset();
+  omp.on('session_start', (event, ctx) => {
+    reset(event, ctx);
     status(ctx);
     // Positional CLI prompts bypass `input`. Only consider an exact delivered match.
     const last = process.argv.at(-1);
@@ -135,15 +186,22 @@ export default function auto(omp: ExtensionAPI): void {
       intent.submit(last, 'interactive');
     }
   });
-  omp.on('session_switch', (_, ctx) => { reset(); status(ctx); });
+  omp.on('session_switch', (event, ctx) => { reset(event, ctx); status(ctx); });
   omp.on('session_clear', reset);
   omp.on('session_branch', reset);
   omp.on('session_tree', reset);
   omp.on('session_shutdown', reset);
-  omp.on('session_compact', () => { pending?.abort(); });
+  omp.on('session_compact', () => { pending?.abort(); reviewer?.invalidate(); direct = false; });
+  if (stock) omp.on('agent_end', event => {
+    if (event.willContinue) return;
+    direct = false;
+    if (semantic) reviewer?.invalidate();
+  });
   omp.on('input', (event, ctx) => {
     if (ctx.agent.kind !== 'main' || event.source === 'extension' || /^\/omp-auto(?:\s|$)/.test(event.text.trimStart())) return;
     pending?.abort();
+    reviewer?.invalidate();
+    direct = false;
     intent.submit(event.text, event.source);
   });
   omp.on('message_start', ({ message }, ctx) => {
@@ -151,10 +209,11 @@ export default function auto(omp: ExtensionAPI): void {
     pending?.abort();
     refusals.progress();
     const content = message.content;
-    if (typeof content === 'string') intent.deliver(content);
-    else for (const part of content) {
-      if (part.type === 'text') { intent.deliver(part.text); break; }
-    }
+    reviewer?.invalidate();
+    const text = typeof content === 'string' ? content : content.find(part => part.type === 'text')?.text;
+    const matched = !!text && !message.synthetic && !message.parentIrc && intent.deliver(text);
+    direct = matched && (typeof content === 'string' || content.length === 1) && message.attribution === 'user';
+    if (direct && text) reviewer?.delivered(message.timestamp, text);
   });
   omp.registerCommand('omp-auto', {
     description: t('Show mode and local decision counts', 'Показать режим и статистику локальной проверки'),
@@ -169,6 +228,16 @@ export default function auto(omp: ExtensionAPI): void {
       const rate = calls ? `${(100 * prompts / calls).toFixed(1)}%` : t('no data', 'нет данных');
       if (host) lines.push(t('Final-input veto active', 'Контроль окончательного ввода включён'));
       if (host?.supportsAutoReview) lines.push(t('Extension policy reviews: ', 'Проверки политики расширения: ') + policyReviews);
+      if (stock) {
+        const stats = reviewer?.stats;
+        lines.push(t('Denied before final check: ', 'Отказы до финальной проверки: ') + brokerDenials);
+        lines.push(t('Review chain: ', 'Цепочка проверки: ') + (stats?.chain.join(' → ') || t('unavailable', 'недоступна')));
+        if (stats) {
+          lines.push(t('Extension policy reviews: ', 'Проверки политики расширения: ') + stats.reviews);
+          lines.push(`allow=${stats.allowed} deny=${stats.denied} ask=${stats.escalated} ` +
+            `failures=${stats.failures} switches=${stats.switches}` + (stats.lastFallback ? ` → ${stats.lastFallback}` : ''));
+        }
+      }
       if (reviews.size) lines.push(t('Host decisions: ', 'Решения хоста: ') +
         Array.from(reviews, ([key, count]) => `${key}=${count}`).join(' '));
       if (shadow) lines.push(t('Model shadow: ', 'Теневые оценки модели: ') +
@@ -187,7 +256,7 @@ export default function auto(omp: ExtensionAPI): void {
     },
   });
   const check = async (event: CheckInput, ctx: ExtensionContext) => {
-    const reviewing = event.approvalMode === 'auto-review';
+    const reviewing = stock ? semantic : event.approvalMode === 'auto-review';
     const { toolName, toolCallId, parentToolCallId } = event;
     const input = event.input as Readonly<Record<string, unknown>>;
     const policy = restriction(toolName);
@@ -195,7 +264,21 @@ export default function auto(omp: ExtensionAPI): void {
     const predicted = ctx.agent.kind === 'main' ? intent.predict(toolName, risk) : undefined;
     if (predicted === 'deny') predictedDeny++;
     if (predicted === 'ask') predictedAsk++;
-    const result = decision(policy, enforce || reviewing ? predicted : undefined, risk);
+    const local = decision(policy, enforce || reviewing ? predicted : undefined, risk);
+    let result = local;
+    if (stock && !local?.denied) {
+      const final = event as FinalToolCallEvent;
+      if (semantic) {
+        const review = reviewer && direct ? await reviewer.final(final, ctx)
+          : { denied: false, reason: t('No verified user request or reviewer', 'Нет проверенного поручения или рецензента') };
+        if (review && (!result || review.denied)) result = review;
+      } else if (reviewer && direct) {
+        const session = lifetime.signal;
+        reviewer.observe(final, ctx, outcome => {
+          if (!session.aborted) estimates.set(outcome, (estimates.get(outcome) ?? 0) + 1);
+        });
+      }
+    }
     const name = toolName.startsWith('mcp__') ? 'mcp'
       : /^(bash|eval|write|edit|ast_edit|apply_patch|read|task)$/.test(toolName) ? toolName : 'other';
     let counts = tools.get(name);
@@ -210,18 +293,15 @@ export default function auto(omp: ExtensionAPI): void {
       return;
     }
     const { denied } = result;
-    const reason = translate(result.reason);
+    const reason = result === local ? translate(result.reason) : result.reason;
     const block = (why: string) => {
       stopped++;
       return { block: true, reason: `omp-auto: ${reason}. ${why}. ${t('Do not retry through another route.', 'Не повторяй действие обходным путём.')}` };
     };
     if (denied) {
       silentStops++;
-      if (refusals.deny()) {
-        const escalation = t('Repeated denials: stop retrying and ask the operator for clarification', 'Повторные запреты: останови попытки и запроси уточнение у оператора');
-        if (ctx.hasUI) ctx.ui.notify(`omp-auto: ${escalation}`, 'warning');
-        return block(escalation);
-      }
+      const escalation = recordDenial(ctx);
+      if (escalation) return block(escalation);
       if (ctx.hasUI) ctx.ui.notify(`omp-auto: ${reason}. ${t('Call blocked.', 'Вызов остановлен.')}`, 'warning');
       return block(t('Preserve the original data. Continue the permitted work or describe the proposed changes', 'Сохрани исходные данные. Продолжи разрешённую часть задачи или покажи предложенные изменения текстом'));
     }
@@ -252,7 +332,8 @@ export default function auto(omp: ExtensionAPI): void {
       const full = `${title}\n${display(cwd)}\n${details}`;
       const options = { signal: controller.signal, approval: true, toolCallId, parentToolCallId };
       counts.prompts++;
-      reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+      const category = result === local ? reason : t('Model review', 'Проверка моделью');
+      reasons.set(category, (reasons.get(category) ?? 0) + 1);
       const consent = ctx.ui.approve
         ? await ctx.ui.approve({ full, compact: `${title}\n${details}` }, options) === 'once'
         : await ctx.ui.select(full, [t('Deny', 'Отказать'), once], options) === once;

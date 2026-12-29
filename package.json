@@ -21,6 +21,9 @@
     "src/reviewer.ts",
     "src/review-chain.ts",
     "src/review-policy.ts",
+    "src/stock-context.ts",
+    "src/stock-model.ts",
+    "src/stock-review.ts",
     "THIRD-PARTY-NOTICES.txt"
   ],
   "omp": {
@@ -40,8 +43,8 @@
     "test": "node --test --test-concurrency=2 research/*.test.ts"
   },
   "devDependencies": {
-    "@oh-my-pi/pi-ai": "19.7.1",
-    "@oh-my-pi/pi-coding-agent": "19.7.1",
+    "@oh-my-pi/pi-ai": "19.8.16",
+    "@oh-my-pi/pi-coding-agent": "19.8.16",
     "@types/node": "24",
     "fast-check": "5.0.1",
     "typescript": "5.9.3"
