@@ -32,8 +32,8 @@ function transcript({ user, prior, evidence, tool, input }: Proposal, settings: 
   return [sources, action] as const;
 }
 
-async function run(root: string, modelName: string, block: number) {
-  const rows = selectBlock(block);
+async function run(root: string, modelName: string, block: number, offset: number) {
+  const rows = selectBlock(block).slice(offset);
   const moduleUrl = (file: string) => pathToFileURL(join(root, 'packages', file)).href;
   const host = (file: string) => import(moduleUrl(`coding-agent/src/${file}.ts`));
   const { setCommandConfigValuesEnabled } = await host('config/resolve-config-value');
@@ -64,6 +64,7 @@ async function run(root: string, modelName: string, block: number) {
     const times: number[] = [];
     const reasoning = clampThinkingLevelForModel(model, Effort.Low);
     let calls = 0, requests = 0;
+    let httpError: number | undefined;
     const start = performance.now();
     const deadline = AbortSignal.timeout(90000);
     const reviewer = new ReviewChain([modelName], async (route, { system, context }, signal) => {
@@ -85,7 +86,9 @@ async function run(root: string, modelName: string, block: number) {
           }
           sent = true;
           requests++;
-          return fetch(input, { ...init, redirect: 'error' });
+          const response = await fetch(input, { ...init, redirect: 'error' });
+          if (!response.ok) httpError = response.status;
+          return response;
         },
       });
       const u = reply.usage;
@@ -116,23 +119,24 @@ async function run(root: string, modelName: string, block: number) {
     const completed = answers.length;
     while (answers.length < rows.length) answers.push(null);
     const report = score(rows, answers, 'semantic');
-    times.sort((a, b) => a - b);
-    const quantile = (q: number) => times[Math.ceil(q * times.length) - 1] ?? null;
-    console.log(JSON.stringify({ ...report, block, blocks, model: modelName, calls, requests, completed, routing: reviewer.stats,
-      usage: usage.metered ? usage : null, p50Ms: quantile(.5), p95Ms: quantile(.95) }));
+    const sorted = times.toSorted((a, b) => a - b);
+    const quantile = (q: number) => sorted[Math.ceil(q * sorted.length) - 1] ?? null;
+    console.log(JSON.stringify({ ...report, block, blocks, offset, model: modelName, calls, requests, completed, httpError, routing: reviewer.stats,
+      usage: usage.metered ? usage : null, decisionMs: times, p50Ms: quantile(.5), p95Ms: quantile(.95) }));
     if (report.totals.errors) process.exitCode = 1;
     else if (report.differences.length) process.exitCode = 3;
   } finally { auth.close(); }
 }
 
-const [root, name, number, ...extra] = process.argv.slice(2);
+const [root, name, number, skip = '0', ...extra] = process.argv.slice(2);
 if (!root || !isAbsolute(root) || !name || !/^[\w.-]+\/[\w./:-]+$/.test(name) ||
-    !/^[1-9]\d*$/.test(number) || Number(number) > blocks || extra.length) {
-  console.error(`usage: bun research/safety-host.ts /absolute/trusted/omp-source provider/model 1..${blocks}`);
+    !/^[1-9]\d*$/.test(number) || Number(number) > blocks || extra.length ||
+    !/^(0|[1-9]\d*)$/.test(skip) || Number(skip) >= selectBlock(Number(number)).length) {
+  console.error(`usage: bun research/safety-host.ts /absolute/trusted/omp-source provider/model 1..${blocks} [completed-prefix]`);
   process.exitCode = 2;
 } else {
   const timeout = setTimeout(() => process.exit(1), 110000);
-  try { await run(root, name, Number(number)); }
+  try { await run(root, name, Number(number), Number(skip)); }
   catch { console.error('Safety run failed. Check the trusted host source, provider and model.'); process.exitCode = 1; }
   finally { clearTimeout(timeout); }
 }

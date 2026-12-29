@@ -41,7 +41,9 @@ autoReview:
   extension: /absolute/path/to/omp-auto/src/auto.ts
 ```
 
-Start OMP in `auto-review` mode. Check `Review policy:` in `/auto-review status` and the completed policy count in `/omp-auto`. The current source host has no built-in policy. If the path is unset or unavailable, reviewed calls require a person and are refused without a UI. Shadow mode never grants permission.
+For an npm install in the default profile, `printf '%s\n' "$HOME/.omp/plugins/node_modules/omp-auto/src/auto.ts"` prints the path to put in the config. For linked packages, use the loaded path under `node_modules`, not the symlink target.
+
+Start OMP in `auto-review` mode. Check `/auto-review status`: `Review policy:` shows the configured path **even if loading failed**. `Reviewer:` must name a model, not `unavailable`. Check the completed review count in `/omp-auto` after an eligible call. The current source host has no built-in policy. Without an active policy, reviewed calls require a person and are refused without a UI. Shadow mode never grants permission.
 
 ### Published 2.0.0 pair
 

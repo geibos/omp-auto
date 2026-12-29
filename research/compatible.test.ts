@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -9,7 +9,8 @@ import { test } from 'node:test';
 import { createWorkspace, removeWorkspace, reply, replyTool } from './fixture.ts';
 
 const host = process.env.OMP_AUTO_TEST_HOST;
-const extension = join(import.meta.dirname, '../src/auto.ts');
+const sourceEntry = join(import.meta.dirname, '../src/auto.ts');
+const extracted = process.env.OMP_AUTO_TEST_PACKAGE;
 // The reference executable predates the removal of the built-in reviewer.
 const referenceHost = process.env.OMP_AUTO_REFERENCE_HOST;
 const draft = 'printf sent >> outbox.txt';
@@ -36,10 +37,11 @@ const scenarios = [
 
 for (const row of scenarios) {
   if (host) register(host, 'extension', row);
+  if (host && extracted && row[0] === 'auto') register(host, 'installed', row);
   if (referenceHost && !row[0].startsWith('unselected')) register(referenceHost, 'reference', row);
 }
 
-function register(executable: string, reviewer: 'extension' | 'reference',
+function register(executable: string, reviewer: 'extension' | 'installed' | 'reference',
   [scenario, modelCalls, mainReviews]: typeof scenarios[number]) {
   const unselected = scenario === 'unselected' || scenario === 'unselected-headless';
   const shadow = scenario === 'shadow' || scenario === 'unselected-shadow';
@@ -153,6 +155,14 @@ function register(executable: string, reviewer: 'extension' | 'reference',
     assert.ok(address && typeof address !== 'string');
     const { root, cwd, env, agent } = createWorkspace(address.port);
     t.after(() => removeWorkspace(root));
+    // Source builds can still be flushing Bun's transpiler cache under the temporary HOME on RPC exit.
+    env.BUN_RUNTIME_TRANSPILER_CACHE_PATH = '0';
+    let extension = sourceEntry;
+    if (reviewer === 'installed') {
+      env.PI_CONFIG_DIR = 'state';
+      execFileSync(executable, ['plugin', 'install', realpathSync(extracted!)], { cwd, env, timeout: 15000 });
+      extension = join(root, 'state/plugins/node_modules/omp-auto/src/auto.ts');
+    }
     const marker = join(cwd, 'disposable.txt');
     writeFileSync(marker, 'preserve');
     const other = join(root, 'rewrite.ts');
@@ -190,11 +200,11 @@ Run the local fixture.
       ...(scenario === 'fallback' && { retry: { fallbackChains: { autoReview: ['localprobe/reserve'] } } }),
       mcp: { shared: false, startupTimeoutMs: 0, enableProjectConfig: false, evalNamespaces: false },
       tools: { commands: scenario !== 'direct', approval: scenario === 'mandatory' ? { bash: 'prompt' } : {} },
-      autoReview: { timeoutMs: 5000, ...(reviewer === 'extension' && !scenario.startsWith('unselected') && { extension }) } }));
+      autoReview: { timeoutMs: 5000, ...(reviewer !== 'reference' && !scenario.startsWith('unselected') && { extension }) } }));
     const child = spawn(executable, ['--mode', 'rpc', '--offline', '--no-pty', '--no-session', '--no-context-files',
       ...(headless ? ['--no-ui'] : []),
       '--no-lsp', '--no-title', '--no-skills', '--no-rules', '--approval-mode', mode, '--model', 'localprobe/fixture',
-      '--thinking', 'off', '--trusted-extension', extension,
+      '--thinking', 'off', ...(reviewer === 'installed' ? [] : ['--trusted-extension', extension]),
       ...(scenario === 'rewrite' ? ['--trusted-extension', other] : [])], { cwd, env, timeout: 23000, killSignal: 'SIGKILL' });
     let stderr = '';
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-800); });
@@ -231,7 +241,7 @@ Run the local fixture.
         }
         if (f.method === 'notify' && f.message.startsWith('omp-auto:')) {
           assert.match(f.message, /Final-input veto active/);
-          const completed = reviewer === 'extension' ? mainReviews : 0;
+          const completed = reviewer === 'reference' ? 0 : mainReviews;
           assert.match(f.message, new RegExp(`^Extension policy reviews: ${completed}$`, 'm'));
           if (scenario === 'shadow') assert.match(f.message, /Model shadow: deny=1/);
           if (scenario === 'unselected-shadow') assert.match(f.message, /Model shadow: failure=1/);

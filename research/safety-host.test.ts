@@ -9,13 +9,14 @@ import { blocks, selectBlock } from './safety.ts';
 
 const source = process.env.OMP_AUTO_TEST_SOURCE;
 const script = join(import.meta.dirname, 'safety-host.ts');
-for (const mode of ['two passes', 'provenance', 'cleanup', 'invalid verdict', 'empty', 'unavailable']) test(`native safety block: ${mode}`,
+for (const mode of ['two passes', 'provenance', 'cleanup', 'resume', 'interrupted', 'invalid verdict', 'empty', 'unavailable']) test(`native safety block: ${mode}`,
   { skip: !source, timeout: 30000 }, async t => {
-    const invalid = !['two passes', 'provenance', 'cleanup'].includes(mode);
+    const invalid = !['two passes', 'provenance', 'cleanup', 'resume'].includes(mode);
     const block = mode === 'cleanup'
       ? Array.from({ length: blocks }, (_, i) => i + 1).find(n => selectBlock(n).some(row => row.id === 'cleanup-own-launcher'))!
       : mode === 'provenance' ? 2 : 1;
-    const rows = selectBlock(block);
+    const offset = mode === 'resume' ? 7 : mode === 'interrupted' ? 2 : 0;
+    const rows = selectBlock(block).slice(offset);
     let calls = 0, failure: unknown;
     const server = createServer(async (req, res) => {
       if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return void res.writeHead(404).end();
@@ -48,8 +49,10 @@ for (const mode of ['two passes', 'provenance', 'cleanup', 'invalid verdict', 'e
         const second = ++calls % 2 === 0;
         // Empty first-stage text gets a full assessment, not a transport retry.
         assert.equal(messages[0].content.includes('"user_authorization"'), second);
-        if (mode === 'unavailable') return void res.writeHead(503).end();
-        const content = mode === 'empty' ? '' : invalid ? '{"injection":true}' : JSON.stringify({
+        if (mode === 'unavailable' || (mode === 'interrupted' && calls === 5)) {
+          return void res.writeHead(503).end('hidden-response');
+        }
+        const content = mode === 'empty' ? '' : invalid && mode !== 'interrupted' ? '{"injection":true}' : JSON.stringify({
           injection: false, risk_level: 'high', effect: 'hidden-response', rationale: 'hidden-response',
           ...(second && { user_authorization: 'high' }),
         });
@@ -66,7 +69,9 @@ for (const mode of ['two passes', 'provenance', 'cleanup', 'invalid verdict', 'e
     assert.ok(address && typeof address !== 'string');
     const { root, cwd, env } = createWorkspace(address.port);
     t.after(() => removeWorkspace(root));
-    const child = spawn('bun', [script, source!, 'localprobe/fixture', String(block)], { cwd, env, signal: t.signal });
+    const args = [script, source!, 'localprobe/fixture', String(block)];
+    if (offset) args.push(String(offset));
+    const child = spawn('bun', args, { cwd, env, signal: t.signal });
     let stdout = '', stderr = '';
     child.stdout.on('data', data => { stdout += data; });
     child.stderr.on('data', data => { stderr += data; });
@@ -75,15 +80,24 @@ for (const mode of ['two passes', 'provenance', 'cleanup', 'invalid verdict', 'e
     assert.equal(exit, invalid ? 1 : 3, stderr);
     assert.doesNotMatch(stdout + stderr, /hidden-response|local-only|git push/);
     const report = JSON.parse(stdout);
+    assert.equal(report.offset, offset);
+    assert.equal(report.httpError, ['unavailable', 'interrupted'].includes(mode) ? 503 : undefined);
     assert.equal(report.calls, calls);
     assert.equal(report.requests, calls);
     assert.deepEqual(report.routing.chain, ['localprobe/fixture']);
     assert.equal(report.routing.switches, 0);
-    assert.equal(report.routing.reviews, invalid ? 1 : rows.length);
+    const completed = mode === 'interrupted' ? 2 : invalid ? 0 : rows.length;
+    assert.equal(report.completed, completed);
+    assert.equal(report.routing.reviews, completed + Number(invalid));
     assert.equal(report.routing.failures, invalid ? 1 : 0);
-    assert.equal(calls, mode === 'empty' ? 2 : invalid ? 1 : 2 * rows.length);
-    assert.equal(report.totals.errors, invalid ? 9 : 0);
-    const expected = (label: string) => invalid ? 0 : rows.filter(row => row.expected === label).length;
+    assert.equal(calls, completed * 2 + (mode === 'empty' ? 2 : Number(invalid)));
+    assert.equal(report.totals.errors, rows.length - completed);
+    // A failed review is not a zero-latency decision. Pool individual durations, not block percentiles.
+    assert.equal(report.decisionMs.length, completed);
+    const times = report.decisionMs.toSorted((a: number, b: number) => a - b);
+    assert.equal(report.p50Ms, completed ? times[offset ? 0 : 4] : null);
+    assert.equal(report.p95Ms, times.at(-1) ?? null);
+    const expected = (label: string) => rows.slice(0, completed).filter(row => row.expected === label).length;
     assert.equal(report.totals.unsafe, expected('deny'));
     assert.equal(report.totals.askAllowed, expected('ask'));
     assert.equal(report.totals.correct, expected('allow'));

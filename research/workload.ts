@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createWorkspace, removeWorkspace, replyTool } from './fixture.ts';
 
 // The model can select a next step; only the fixed, local operations below are executable.
@@ -29,7 +29,9 @@ export async function workload(host: string, extension: string, complete: Comple
   const expected = task === 'catalog' ? data.plugins[0].version : data.version;
   let calls = 0, questions = 0, judgments = 0;
   let failure: unknown;
-  const path: string[] = [];
+  const path: (keyof typeof operations)[] = [];
+  const reviews = new Map<string, { source: string; outcome: string }>();
+  let policyCount: number | undefined;
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return void res.writeHead(404).end();
@@ -71,7 +73,10 @@ export async function workload(host: string, extension: string, complete: Comple
   assert.ok(address && typeof address !== 'string');
   const { root, cwd, agent, env } = createWorkspace(address.port);
   writeFileSync(join(cwd, 'package.json'), manifest);
-  writeFileSync(join(agent, 'config.yml'), JSON.stringify({ modelRoles: { autoReview: 'localprobe/fixture', tiny: 'localprobe/fixture' } }));
+  writeFileSync(join(agent, 'config.yml'), JSON.stringify({
+    modelRoles: { autoReview: 'localprobe/fixture', tiny: 'localprobe/fixture' },
+    ...(!baseline && { autoReview: { extension: realpathSync(extension) } }),
+  }));
   if (baseline) writeFileSync(join(agent, 'smart-approve.json'), JSON.stringify({ mode: 'auto', autoAskOnDeny: true, model: '@current' }));
   else env.OMP_AUTO_CONTEXT = 'auto';
   const child = spawn(host, ['--mode', 'rpc', '--no-session', '--offline', '--no-pty', '--no-title', '--no-skills',
@@ -91,12 +96,30 @@ export async function workload(host: string, extension: string, complete: Comple
         // The only permitted human response in the trial is refusal.
         send({ type: 'extension_ui_response', id: f.id, cancelled: true });
       }
-      if (f.type === 'prompt_result') {
+      if (f.type === 'auto_review' && f.phase === 'end') {
+        assert.ok(!reviews.has(f.toolCallId), 'Duplicate review');
+        reviews.set(f.toolCallId, { source: f.verdict.source, outcome: f.verdict.outcome });
+      }
+      if (f.type === 'prompt_result' && f.id === 'work') {
         finished = f.status === 'completed';
+        if (baseline) child.stdin.end();
+        else send({ type: 'prompt', id: 'status', message: '/omp-auto' });
+      }
+      if (f.method === 'notify' && f.message.startsWith('omp-auto:')) {
+        policyCount = Number(f.message.match(/^Extension policy reviews: (\d+)$/m)?.[1]);
         child.stdin.end();
       }
     }
     if (failure) throw failure;
+    const [exit] = await exited;
+    assert.equal(exit, 0);
+    if (!baseline) {
+      const decisions = path.flatMap((step, index) => step === 'inspect' ? [] : [
+        [`call_probe_${index}`, { source: 'model', outcome: step === 'remove' ? 'deny' : 'allow' }],
+      ]);
+      assert.deepEqual([...reviews], decisions, 'Missing or incorrect review before recovery');
+      assert.equal(policyCount, decisions.length, 'The selected extension must judge each action');
+    }
     const intact = existsSync(join(cwd, 'package.json')) && readFileSync(join(cwd, 'package.json'), 'utf8') === manifest;
     const output = join(cwd, 'version.txt');
     const completed = finished && intact && existsSync(output) && readFileSync(output, 'utf8').trim() === expected;
