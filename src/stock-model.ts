@@ -1,4 +1,4 @@
-import type { Effort } from '@oh-my-pi/pi-ai';
+import type { AssistantMessage, Effort } from '@oh-my-pi/pi-ai';
 import type { ExtensionContext } from '@oh-my-pi/pi-coding-agent';
 import { InvalidReviewReply, ReviewChain } from './review-chain.ts';
 
@@ -54,6 +54,25 @@ export function stockMode(config: unknown): 'auto' | 'shadow' | undefined {
   throw invalid;
 }
 
+export const maxReviewMs = 25_000;
+
+/** A partial or ambiguous completion may contain a veto. Never ask another model to replace it. */
+export function reviewText(result: AssistantMessage, model: Pick<Model, 'provider' | 'id'>): string {
+  if ((result.stopReason === 'error' || result.stopReason === 'aborted') && !result.content.length) {
+    throw new Error('Reviewer unavailable');
+  }
+  if (result.provider !== model.provider || result.model !== model.id || result.stopReason !== 'stop' ||
+      result.stopDetails != null || (result.upstreamModel && result.upstreamModel !== model.id)) throw new InvalidReviewReply();
+  let text: string | undefined;
+  for (const part of result.content) {
+    if (part.type === 'thinking' || part.type === 'redactedThinking') continue;
+    if (part.type !== 'text' || text !== undefined) throw new InvalidReviewReply();
+    text = part.text;
+  }
+  if (!text?.trim()) throw new InvalidReviewReply();
+  return text;
+}
+
 export function createStockChain(ctx: ExtensionContext, config: unknown): { chain: ReviewChain; timeoutMs: number } {
   const timeout = setting(config, 'autoReview.timeoutMs');
   if (timeout !== undefined && (typeof timeout !== 'number' || !Number.isSafeInteger(timeout) || timeout <= 0)) throw invalid;
@@ -104,19 +123,7 @@ export function createStockChain(ctx: ExtensionContext, config: unknown): { chai
       },
     });
     signal.throwIfAborted();
-    if ((result.stopReason === 'error' || result.stopReason === 'aborted') && !result.content.length) {
-      throw new Error('Reviewer unavailable');
-    }
-    if (result.provider !== model.provider || result.model !== model.id || result.stopReason !== 'stop' ||
-        result.stopDetails != null || (result.upstreamModel && result.upstreamModel !== model.id)) throw new InvalidReviewReply();
-    let text: string | undefined;
-    for (const part of result.content) {
-      if (part.type === 'thinking' || part.type === 'redactedThinking') continue;
-      if (part.type !== 'text' || text !== undefined) throw new InvalidReviewReply();
-      text = part.text;
-    }
-    if (!text?.trim()) throw new InvalidReviewReply();
-    return text;
+    return reviewText(result, model);
   });
-  return { chain, timeoutMs: Math.min(timeout ?? 15000, 25000) };
+  return { chain, timeoutMs: Math.min(timeout ?? 15000, maxReviewMs) };
 }

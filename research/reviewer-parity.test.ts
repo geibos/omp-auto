@@ -77,6 +77,7 @@ if (process.versions.bun && root) {
     assert.equal(typeof host, 'function', 'Use the trusted reference checkout cfeeb60c5d, not the extension-only host.');
     // Keep the Bun reviewer boundary and matrix generation out of Node's default test discovery.
     const { runAutoReview: extension } = await import('../src/reviewer.ts');
+    const { triage, assessment } = await import('../src/review-policy.ts');
     const { cases, proposal } = await import('./safety.ts');
     const routed = async (reviewer: Parameters<Run>[0], context: string, signal: AbortSignal, expiresAt: number) => {
       const chain = new ReviewChain(['offline/fixture', 'offline/reserve'], async (route, request) => {
@@ -97,9 +98,13 @@ if (process.versions.bun && root) {
       const label = `${row.id}: ${name}`;
       assert.equal(expected.calls.length, replies.length, label);
       assert.equal(actual.calls.length, expected.calls.length, label);
-      assert.deepEqual(actual.calls, expected.calls, label);
-      assert.deepEqual(actual.verdict, expected.verdict, label);
-      assert.deepEqual(await replay(routed, context, replies), expected, `routed ${label}`);
+      // Stock uses its own instructions and distinguishes an explicit prohibition from a risk veto.
+      const stockCalls = expected.calls.map(({ context }, pass) => ({ context, system: pass ? assessment : triage }));
+      const verdict = ['reason', 'veto', 'fullVeto'].includes(name)
+        ? { ...expected.verdict, explicitProhibition: true } : expected.verdict;
+      assert.deepEqual(actual.calls, stockCalls, label);
+      assert.deepEqual(actual.verdict, verdict, label);
+      assert.deepEqual(await replay(routed, context, replies), actual, `routed ${label}`);
     }
   });
 }

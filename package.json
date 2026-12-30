@@ -1,7 +1,7 @@
 {
   "name": "omp-auto",
-  "version": "2.0.0",
-  "description": "Local, one-time confirmations for destructive operations in Oh My Pi.",
+  "version": "3.0.0",
+  "description": "Local safety checks and opt-in model review for Oh My Pi.",
   "author": "Evgeniy Kramsakov",
   "license": "MIT",
   "repository": "github:geibos/omp-auto",
@@ -21,6 +21,7 @@
     "src/reviewer.ts",
     "src/review-chain.ts",
     "src/review-policy.ts",
+    "src/outcomes.ts",
     "src/stock-context.ts",
     "src/stock-model.ts",
     "src/stock-review.ts",
@@ -43,8 +44,8 @@
     "test": "node --test --test-concurrency=2 research/*.test.ts"
   },
   "devDependencies": {
-    "@oh-my-pi/pi-ai": "19.8.16",
-    "@oh-my-pi/pi-coding-agent": "19.8.16",
+    "@oh-my-pi/pi-ai": "19.9.0",
+    "@oh-my-pi/pi-coding-agent": "19.9.0",
     "@types/node": "24",
     "fast-check": "5.0.1",
     "typescript": "5.9.3"

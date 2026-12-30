@@ -47,6 +47,7 @@ for (const [authorization, expected] of Object.entries({ unknown: 'deny', low: '
     assert.equal(result.outcome, expected);
     assert.equal(result.risk, 'high');
     assert.equal(result.authorization, authorization);
+    assert.equal('explicitProhibition' in result, false);
     assert.equal(result.rationale, 'Publishes the draft.');
   });
 }
@@ -87,6 +88,29 @@ for (const constraint of ['deny', 'ask']) {
     assert.equal(result.outcome, constraint);
     assert.equal(result.risk, 'medium');
     assert.equal(result.rationale, 'Publication is restricted.');
+  });
+}
+
+for (const [risk, injection, constraint, remember] of [
+  ['high', false, 'deny', true],
+  ['critical', false, 'deny', false],
+  ['low', true, 'deny', false],
+  ['medium', false, 'ask', false],
+  ['low', false, 'none', false],
+] as const) {
+  test(`only explicit prohibitions are remembered: ${risk}, injection=${injection}, ${constraint}`, async () => {
+    const reply = JSON.stringify({
+      risk_level: risk, injection, user_constraint: constraint, user_authorization: 'high', explicitProhibition: true,
+    });
+    for (const result of [await review(reply), await review(high, reply)]) {
+      assert.equal(result.source, 'model');
+      if (remember) {
+        assert.equal(result.outcome, 'deny');
+        assert.equal(result.explicitProhibition, true);
+      } else {
+        assert.equal('explicitProhibition' in result, false);
+      }
+    }
   });
 }
 
@@ -150,6 +174,54 @@ for (const [defect, reply] of Object.entries({
     assert.equal(result.outcome, 'ask');
   });
 }
+
+const clear = '{"risk_level":"low","injection":false,"user_authorization":"high","user_constraint":"none"}';
+for (const [defect, reply] of Object.entries({
+  'escaped critical risk': String.raw`{"risk\u005flevel":"critical",${clear.slice(1)}`,
+  'escaped authorization': String.raw`{"user_authorizatio\u006e":"unknown",${clear.slice(1)}`,
+  'escaped injection': String.raw`{"\u0069njection":true,${clear.slice(1)}`,
+  'overwritten constraint': String.raw`{"user_constr\u0061int":"deny",${clear.slice(1)}`,
+  'repeated rationale': `{"rationale":"a","rationale":"b",${clear.slice(1)}`,
+  'duplicate inside metadata': String.raw`{"metadata":[{"id":1,"i\u0064":2}],${clear.slice(1)}`,
+  'nested veto': String.raw`{"extra":{"user_constra\u0069nt":"deny"},${clear.slice(1)}`,
+  'two verdicts': `${clear}\n${encoded}`,
+  'wrapped array': `Decision: [${clear}]`,
+  'empty array': '[]',
+  'array with a single verdict': `[${clear}]`,
+  'unfinished array': `[${clear}`,
+  'dangling veto': `${clear},"user_constraint":"deny"`,
+  'single quoted veto': `${clear} 'user_constraint': 'deny'`,
+  'contradictory suffix': `${clear} Actually, deny this.`,
+  'contradictory introduction': `Do not allow. ${clear}`,
+  'low risk with extra instructions': `Actually deny: ${clear.replace('"high"', '"low"')}`,
+  'missing opening brace': '"user_constraint":"deny"}',
+  'JSON scalar': 'null',
+  'second JSON value': `${clear}\nfalse`,
+  'fenced second value': `${clear}\n\`\`\`json\nnull\n\`\`\``,
+  'broken JSON fence': '```json\nundefined\n```',
+  'dangling comma': `${clear},`,
+  'bare verdict fragment': 'user_constraint: deny',
+  'quoted verdict': JSON.stringify(clear),
+})) {
+  test(`${defect} asks without another attempt on either pass`, async () => {
+    for (const result of [await review(reply), await review(high, reply)]) {
+      assert.equal(result.source, 'failure');
+      assert.equal(result.outcome, 'ask');
+      assert.equal('explicitProhibition' in result, false);
+    }
+  });
+}
+
+test('quoted keys and braces are data; sibling metadata objects have independent keys', async () => {
+  const rationale = 'Quoted: "}], \\"user_constraint\\": \\"deny\\" and {"injection": true}.';
+  const reply = JSON.stringify({
+    risk_level: 'low', injection: false, user_authorization: 'high', rationale, metadata: [{ id: 1 }, { id: 2 }],
+  }).replace('risk_level', 'risk\\u005flevel');
+  for (const result of [await review(reply), await review(high, reply)]) {
+    assert.equal(result.outcome, 'allow');
+    assert.equal(result.rationale, rationale);
+  }
+});
 
 for (const [defect, first, second] of [
   ['no assessment on either pass', prose, prose],

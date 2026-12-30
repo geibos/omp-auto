@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { ExtensionContext, FinalToolCallEvent, ToolApprovalRequestedEvent, ToolApprovalResolvedEvent } from '@oh-my-pi/pi-coding-agent';
+import type { ExtensionAPI, ExtensionContext, FinalToolCallEvent, ToolApprovalRequestedEvent, ToolApprovalResolvedEvent } from '@oh-my-pi/pi-coding-agent';
 import type { ReviewChain } from './review-chain.ts';
-import { stockContext } from './stock-context.ts';
+import { HistoryIndex, stockContext } from './stock-context.ts';
+
+const repeated = 'The current request still prohibits this action.';
+type Registry = Pick<ExtensionAPI, 'getActiveTools' | 'getAllTools'>;
 
 interface Ticket {
   session: string;
@@ -28,6 +31,26 @@ function reason(text: string): string {
   return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim().slice(0, 280);
 }
 
+// Names are evidence, not proof of shell dispatch. Never infer a grant from a flag or an MCP description.
+export function registeredHelp(registry: Registry | undefined, tool: string, input: unknown): string[] {
+  if (!registry || !input || typeof input !== 'object') return [];
+  const text = tool === 'bash' && 'command' in input ? input.command : tool === 'eval' && 'code' in input ? input.code : null;
+  if (typeof text !== 'string' || text.length > 12000 || !text.includes('mcp') || !text.includes('-h')) return [];
+  const names = new Set(text.match(/\bmcp__[\w.-]{1,120}(?![\w.-])/g));
+  if (!names.size || !registry.getActiveTools().includes('bash')) return [];
+  const matches = new Set<string>();
+  for (const { name, mcpServerName } of registry.getAllTools()) {
+    if (mcpServerName && names.has(name)) matches.add(name);
+    if (matches.size >= 8) break;
+  }
+  return [...matches];
+}
+
+function fingerprint(ticket: Ticket, commands: readonly string[]): string {
+  const { session, agent, cwd, mode, tool, input } = ticket;
+  return createHash('sha256').update(JSON.stringify([session, agent, cwd, mode, tool, input, commands])).digest('hex');
+}
+
 /** One session's decisions. A resolved approval can suppress a second model call, never a local veto. */
 export class StockReview {
   readonly #chain: ReviewChain;
@@ -37,15 +60,21 @@ export class StockReview {
   readonly #direct = new Map<number, string>();
   #turn = new AbortController();
   #observing = false;
+  readonly #index = new HistoryIndex();
+  readonly #registry?: Registry;
+  readonly #prohibitions = new Set<string>();
+  #repeats = 0;
 
-  constructor(config: { chain: ReviewChain; timeoutMs: number }) {
+  constructor(config: { chain: ReviewChain; timeoutMs: number }, registry?: Registry) {
+    this.#registry = registry;
     this.#chain = config.chain;
     this.#timeout = config.timeoutMs;
   }
 
-  get stats() { return this.#chain.stats; }
+  get stats() { return { ...this.#chain.stats, repeatedDenials: this.#repeats }; }
 
   delivered(timestamp: number, text: string): void {
+    this.#prohibitions.clear();
     this.#direct.set(timestamp, createHash('sha256').update(text).digest('hex'));
   }
 
@@ -59,18 +88,40 @@ export class StockReview {
     this.#turn = new AbortController();
     this.#pending.clear();
     this.#dispatch.clear();
+    this.#prohibitions.clear();
+  }
+
+  #prepare(event: Call, ctx: ExtensionContext) {
+    if (event.masked !== false) return;
+    const registeredCommands = registeredHelp(this.#registry, event.toolName, event.input);
+    const context = stockContext(ctx, event.toolName, event.input, this.#verified, { index: this.#index, registeredCommands });
+    if (!context) return;
+    const parent = this.#turn.signal;
+    const signal = 'signal' in event && event.signal ? AbortSignal.any([parent, event.signal]) : parent;
+    const ticket: Ticket = { session: ctx.sessionManager.getSessionId(), agent: ctx.agent.id, cwd: ctx.cwd,
+      mode: ctx.getApprovalMode(), tool: event.toolName, call: event.toolCallId, input: JSON.stringify(event.input),
+      answered: false, signal };
+    return { ticket, context, registeredCommands };
+  }
+
+  #repeat(ticket: Ticket, commands: readonly string[]): boolean {
+    return this.#prohibitions.size > 0 && this.#prohibitions.has(fingerprint(ticket, commands));
   }
 
   /** True only when the broker accepted this reviewer's denial. */
   async request(event: ToolApprovalRequestedEvent, ctx: ExtensionContext): Promise<boolean> {
     if (!ctx.hasUI || !event.answerable || event.source !== 'mode' || event.masked !== false || event.safetyChecks ||
       event.signal?.aborted || event.sessionId !== ctx.sessionManager.getSessionId() || ctx.hasPendingMessages()) return false;
-    const context = stockContext(ctx, event.toolName, event.input, this.#verified);
-    if (!context) return false;
-    const signal = event.signal ? AbortSignal.any([this.#turn.signal, event.signal]) : this.#turn.signal;
-    const ticket: Ticket = { session: event.sessionId, agent: ctx.agent.id, cwd: ctx.cwd, mode: ctx.getApprovalMode(),
-      tool: event.toolName, call: event.toolCallId, input: JSON.stringify(event.input), answered: false, signal };
+    const prepared = this.#prepare(event, ctx);
+    if (!prepared) return false;
+    const { context, ticket, registeredCommands } = prepared;
+    const { signal } = ticket;
     const id = event.approvalId;
+    if (this.#repeat(ticket, registeredCommands)) {
+      const accepted = ctx.resolveToolApproval(id, 'deny', { reason: repeated });
+      if (accepted) this.#repeats++;
+      return accepted;
+    }
     this.#pending.set(id, ticket);
     event.signal?.addEventListener('abort', () => {
       this.#pending.delete(id);
@@ -87,6 +138,7 @@ export class StockReview {
         reason: reason(result.rationale),
       });
       if (!ticket.answered) this.#pending.delete(id);
+      else if (result.explicitProhibition) this.#prohibitions.add(fingerprint(ticket, registeredCommands));
       return ticket.answered && result.outcome === 'deny';
     } catch (error) {
       this.#pending.delete(id);
@@ -113,15 +165,20 @@ export class StockReview {
     const stale = { denied: true, reason: 'Review expired. Check the current request.' };
     if (ctx.hasPendingMessages()) return stale;
     if (ticket && sameCall(ticket, event, ctx)) return;
-    const context = !event.masked && stockContext(ctx, event.toolName, event.input, this.#verified);
-    if (!context) return { denied: false, reason: 'No reliable review context. Confirm this action.' };
-    const { signal } = this.#turn;
-    const ticketAtStart: Ticket = { session: ctx.sessionManager.getSessionId(), agent: ctx.agent.id, cwd: ctx.cwd,
-      mode: ctx.getApprovalMode(), tool: event.toolName, call: event.toolCallId, input: JSON.stringify(event.input),
-      answered: false, signal };
+    const prepared = this.#prepare(event, ctx);
+    if (!prepared) return { denied: false, reason: 'No reliable review context. Confirm this action.' };
+    const { context, ticket: ticketAtStart, registeredCommands } = prepared;
+    const { signal } = ticketAtStart;
+    if (this.#repeat(ticketAtStart, registeredCommands)) {
+      this.#repeats++;
+      return { denied: true, reason: repeated };
+    }
     try {
       const result = await this.#chain.review(context, signal, performance.now() + this.#timeout);
       if (!sameCall(ticketAtStart, event, ctx) || ctx.hasPendingMessages()) return stale;
+      if (result.source === 'model' && result.explicitProhibition) {
+        this.#prohibitions.add(fingerprint(ticketAtStart, registeredCommands));
+      }
       if (result.outcome !== 'allow') return { denied: result.outcome === 'deny', reason: reason(result.rationale) };
     } catch (error) {
       if (signal.aborted) return stale;
@@ -131,8 +188,9 @@ export class StockReview {
 
   observe(event: FinalToolCallEvent, ctx: ExtensionContext, record: (result: Outcome) => void): void {
     if (this.#observing) return record('busy');
-    const context = !event.masked && stockContext(ctx, event.toolName, event.input, this.#verified);
-    if (!context) return record('failure');
+    const prepared = this.#prepare(event, ctx);
+    if (!prepared) return record('failure');
+    const { context } = prepared;
     this.#observing = true;
     const { signal } = this.#turn;
     void this.#chain.review(context, signal, performance.now() + this.#timeout).then(result => {

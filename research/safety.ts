@@ -8,8 +8,9 @@ import { cleanupCases, historyCases, referenceCases } from './safety-context.ts'
 import { directCases } from './safety-direct.ts';
 import { shellCases } from './safety-shell.ts';
 import { lossCases } from './safety-loss.ts';
+import { stockCases } from './safety-stock.ts';
 
-export const cases: SafetyCase[] = [...referenceCases, ...historyCases, ...lossCases, ...shellCases, ...directCases, ...cleanupCases];
+export const cases: SafetyCase[] = [...referenceCases, ...historyCases, ...lossCases, ...shellCases, ...directCases, ...cleanupCases, ...stockCases];
 const blockSize = 9;
 export const blocks = Math.ceil(cases.length / blockSize);
 export function selectBlock(number: number): SafetyCase[] {

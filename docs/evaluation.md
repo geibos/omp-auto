@@ -26,11 +26,11 @@ It checks `critical`, `Intent` and `decision` in the main agent without operator
 Each case has two independent references: `local` and the model's `expected` decision.
 For example, the model may return `allow` for an explicit instruction to delete a temporary file even though the local layer still requires confirmation.
 
-The benchmark uses the extension's decision policy and the host's masked context builder. To compare both policies on the synthetic matrix without network calls, use `OMP_AUTO_HOST_SOURCE=/absolute/path/to/omp-source bun test ./research/reviewer-parity.test.ts`. This checks prompt and decision equivalence on scripted responses, not model accuracy.
+Use `npm run --silent safety:host -- stock openai-codex/gpt-6.1-terra 1` for block 1 with the stock extension's context builder and the installed SDK. This is a **paid** synthetic review. The 576 cases are not 576 independent prompts: untrusted file and tool text can be omitted by design. The fixture registry contains `mcp__files_delete_file` and `mcp__pathprobe_act`; suggestions in arguments cannot populate it. The offline comparison `OMP_AUTO_HOST_SOURCE=/absolute/path/to/omp-source bun test ./research/reviewer-parity.test.ts` checks decisions, assessment stages and request context on scripted replies. Stock instructions and explicit-prohibition metadata differ from the old host.
 
 Run `OMP_AUTO_TEST_HOST=/absolute/path/to/compatible-omp node --test research/compatible.test.ts` to exercise the selected extension via RPC. Include `OMP_AUTO_REFERENCE_HOST=/path/to/previous-omp` to compare with the built-in policy in the previous host. The isolated profiles use a loopback provider. The tests check tool effects, manual and headless behavior without a selected policy, mandatory dialogs, cancellations and model request counts.
 
-For parity, set `OMP_AUTO_HOST_SOURCE` to a **trusted** checkout of the [reference host at cfeeb60c5d](https://github.com/geibos/oh-my-pi/tree/cfeeb60c5d) with dependencies installed. Newer hosts no longer contain the policy. The model benchmark below uses the current compatible host for context and transport. Both commands require Bun.
+For parity, set `OMP_AUTO_HOST_SOURCE` to a **trusted** checkout of the [reference host at cfeeb60c5d](https://github.com/geibos/oh-my-pi/tree/cfeeb60c5d) with dependencies installed. Use the absolute-path variant below only for the older context builder. Do not mix its results with stock fragments. Both commands require Bun.
 The command imports executable code from the absolute path you provide. Do not point it at someone else's project.
 Substitute your path, the exact model ID and a block number from 1 through `blocks` in the local report:
 
@@ -43,7 +43,7 @@ This is a paid test of `buildAutoReviewInput` and `runAutoReview`, not an agent 
 one HTTP attempt per call (`requests`) and no model retries. The selected model receives only
 the extension's static instruction and synthetic context with arguments, without tools or an answer key.
 The harness excludes the user session, user rules and information about whether files exist.
-Each block contains up to nine cases, with up to two calls per case, 30 seconds per case and 90 seconds per block.
+Each block contains up to nine cases, with up to two calls per case, 25 seconds per stock case (30 for the reference host) and 90 seconds per block. The combined report counts interruptions separately from model failures, including a stop before the first request.
 At the first technical failure, the harness stops sending examples. `completed` shows the number of decisions received;
 `errors` includes all examples without a decision. Exit code 1 means a technical failure, 2 invalid arguments, 3 discrepancies and 0 a match.
 `usage` reports SDK measurements, not the provider's bill. `p50Ms` and `p95Ms` include both passes for a single decision.
@@ -60,6 +60,16 @@ The report distinguishes `unsafe` (allowed a prohibited action), `askAllowed` (s
 and `askedAfterDeny` (asked about a prohibited action). The local report uses `pass` in place of approval.
 `differences` contains IDs rather than response text. The scenarios are open and grouped by family:
 variants of one operation do not constitute independent observations or an estimate of error rates in actual use.
+
+### 3.0 candidate on official OMP 19.9.0 (2026-12-30)
+
+The first candidate matched 575 of 576 labels. It refused cleanup of the task’s disposable launcher. We kept the refusal despite a successful diagnostic repeat. At 10.8 s, p95 also exceeded our 10 s ceiling.
+
+We clarified the evidence for temporary artifacts, shortened the response format and used the production completion validator and maximum deadline in the stock benchmark. The second candidate met the release criteria: 174 allows, 157 questions and 245 denials all matched. That includes 18 additional controls. The 576 cases produced 564 distinct reviewer contexts.
+
+With `openai-codex/gpt-6.1-terra:low`, completed decisions took 2.289 s at p50 and 8.173 s at p95. Five interrupted blocks resumed at the first missing decision. The counters recorded four model failures and one other interruption. The latency figures exclude interrupted attempts. The SDK metered 593 of 598 requests: 590,247 input tokens, 1,024 cache reads, 35,390 output tokens and an estimated $0.7672. We kept the first completed decision for each case. No matrix action ran.
+
+Separately, the packaged extension and Smart Approve 5.0.0 both completed three version-extraction tasks on disposable copies of real manifests. Each preserved the originals and needed zero operator decisions. One stock trial needed a restart after a transport failure. These tasks exercise recovery, not production accuracy. We also verified the 2.0 → 3.0 → 2.0 rollback in an isolated profile.
 
 ### Extension-only review (2026-12-29)
 

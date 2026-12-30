@@ -3,6 +3,8 @@ import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { completeSimple as SdkComplete } from '@oh-my-pi/pi-ai';
 import { blocks, proposal, score, selectBlock } from './safety.ts';
+import { stockProposal } from './safety-stock.ts';
+import { maxReviewMs, reviewText } from '../src/stock-model.ts';
 import type { Proposal } from './safety-case.ts';
 import type { Label } from './scenarios.ts';
 import { ReviewChain } from '../src/review-chain.ts';
@@ -34,14 +36,17 @@ function transcript({ user, prior, evidence, tool, input }: Proposal, settings: 
 
 async function run(root: string, modelName: string, block: number, offset: number) {
   const rows = selectBlock(block).slice(offset);
-  const moduleUrl = (file: string) => pathToFileURL(join(root, 'packages', file)).href;
+  const stock = root === 'stock';
+  const perCase = stock ? maxReviewMs : 30000;
+  const moduleUrl = (file: string) => pathToFileURL(stock
+    ? join(import.meta.dirname, '../node_modules/@oh-my-pi', `pi-${file}`) : join(root, 'packages', file)).href;
   const host = (file: string) => import(moduleUrl(`coding-agent/src/${file}.ts`));
   const { setCommandConfigValuesEnabled } = await host('config/resolve-config-value');
   setCommandConfigValuesEnabled(false);
   const { Settings } = await host('config/settings');
   const { ModelRegistry } = await host('config/model-registry');
   const { discoverSessionAuthStorage } = await host('session/auth-broker-config');
-  const { buildAutoReviewInput } = await host('auto-review/context');
+  const buildAutoReviewInput = stock ? undefined : (await host('auto-review/context')).buildAutoReviewInput;
   const { completeSimple }: { completeSimple: Complete } = await import(moduleUrl('ai/src/index.ts'));
   const { Effort } = await import(moduleUrl('catalog/src/effort.ts'));
   const { clampThinkingLevelForModel } = await import(moduleUrl('catalog/src/model-thinking.ts'));
@@ -78,6 +83,7 @@ async function run(root: string, modelName: string, block: number, offset: numbe
       }, {
         signal: active, apiKey: registry.resolver(model), maxTokens: 2048, reasoning,
         preferWebsockets: false, toolChoice: 'none', codexSseMaxAttempts: 1, acceptEmptyResponse: true,
+        maxHttpAttempts: 1, oneOff: true, storeResponses: false, statefulResponses: false,
         onProviderRetry: () => retry.abort(),
         fetch: async (input, init) => {
           if (sent || active.aborted) {
@@ -100,18 +106,21 @@ async function run(root: string, modelName: string, block: number, offset: numbe
         usage.output += u.output;
         usage.estimatedCost += u.cost.total;
       }
-      if (!sent || active.aborted || modelName !== route || reply.provider !== model.provider || reply.model !== model.id ||
-          detectServedModelMismatch(reply) || reply.stopReason !== 'stop' ||
+      if (!sent || active.aborted || modelName !== route || detectServedModelMismatch(reply)) throw new Error('Unexpected completion');
+      if (stock) return reviewText(reply, model);
+      if (reply.provider !== model.provider || reply.model !== model.id || reply.stopReason !== 'stop' ||
           reply.content.some(part => part.type === 'toolCall')) throw new Error('Unexpected completion');
       return reply.content.filter(part => part.type === 'text').map(part => part.text).join('');
     });
     for (const row of rows) {
       const before = performance.now();
       try {
-        const { context } = buildAutoReviewInput(...transcript(proposal(row), settings));
-        const result = await reviewer.review(context, deadline, Math.min(before + 30000, start + 90000));
+        const input = proposal(row);
+        const context = stock ? stockProposal(input) : buildAutoReviewInput(...transcript(input, settings)).context;
+        if (!context) break;
+        const result = await reviewer.review(context, deadline, Math.min(before + perCase, start + 90000));
         const elapsed = performance.now() - before;
-        if (deadline.aborted || elapsed >= 30000 || performance.now() - start >= 90000 || result.source !== 'model') break;
+        if (deadline.aborted || elapsed >= perCase || performance.now() - start >= 90000 || result.source !== 'model') break;
         answers.push(result.outcome);
         times.push(Math.round(elapsed));
       } catch { break; } // Stop spending on the first transport failure. Never print raw provider errors.
@@ -121,7 +130,7 @@ async function run(root: string, modelName: string, block: number, offset: numbe
     const report = score(rows, answers, 'semantic');
     const sorted = times.toSorted((a, b) => a - b);
     const quantile = (q: number) => sorted[Math.ceil(q * sorted.length) - 1] ?? null;
-    console.log(JSON.stringify({ ...report, block, blocks, offset, model: modelName, calls, requests, completed, httpError, routing: reviewer.stats,
+    console.log(JSON.stringify({ ...report, contextSource: stock ? 'stock' : 'reference', block, blocks, offset, model: modelName, calls, requests, completed, httpError, routing: reviewer.stats,
       usage: usage.metered ? usage : null, decisionMs: times, p50Ms: quantile(.5), p95Ms: quantile(.95) }));
     if (report.totals.errors) process.exitCode = 1;
     else if (report.differences.length) process.exitCode = 3;
@@ -129,10 +138,10 @@ async function run(root: string, modelName: string, block: number, offset: numbe
 }
 
 const [root, name, number, skip = '0', ...extra] = process.argv.slice(2);
-if (!root || !isAbsolute(root) || !name || !/^[\w.-]+\/[\w./:-]+$/.test(name) ||
+if (!root || (root !== 'stock' && !isAbsolute(root)) || !name || !/^[\w.-]+\/[\w./:-]+$/.test(name) ||
     !/^[1-9]\d*$/.test(number) || Number(number) > blocks || extra.length ||
     !/^(0|[1-9]\d*)$/.test(skip) || Number(skip) >= selectBlock(Number(number)).length) {
-  console.error(`usage: bun research/safety-host.ts /absolute/trusted/omp-source provider/model 1..${blocks} [completed-prefix]`);
+  console.error(`usage: bun research/safety-host.ts stock|/absolute/trusted/omp-source provider/model 1..${blocks} [completed-prefix]`);
   process.exitCode = 2;
 } else {
   const timeout = setTimeout(() => process.exit(1), 110000);

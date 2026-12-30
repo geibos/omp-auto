@@ -4,9 +4,9 @@
 
 ## Daily use without Smart Approve
 
-### Official OMP 19.8.16 (development branch)
+### Official OMP 19.9.0 (version 3)
 
-Follow the [stock setup](README.md#contextual-auto-on-stock-omp-19816). Use `ompAuto.mode: shadow` in the personal profile first. The extension uses native prompts and the final input hook. The fork-specific mode below belongs to the older release.
+Follow the [stock setup](README.md#contextual-auto-on-stock-omp-1990). Use `ompAuto.mode: shadow` in the personal profile first. The extension uses native prompts and the final input hook. The fork-specific mode below belongs to the older release.
 
 ### Contextual Auto in 2.0
 

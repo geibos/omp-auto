@@ -4,11 +4,11 @@
 
 Updated: 2026-12-21. Status: research. [Development roadmap](roadmap.md) · [OpenSpec requirements](../openspec/)
 
-Target platform: OMP only. We’re building an independent TypeScript extension on the host’s public interfaces. We don’t reuse Smart Approve code or rule text. Before distributing third-party material, we check its license and retain the required notices.
+Target platform: OMP only. The TypeScript extension uses public host interfaces. [Third-party notices](../THIRD-PARTY-NOTICES.txt) identify the license and provenance of the reviewer and its duplicate-key check.
 
 ## Review cost and provenance
 
-[Smart Approve 4.1](https://github.com/mentalfl0w/smart-approve/blob/ce2df3b43e00efdbfeef02ae9392373509851b4b/src/models/context.ts#L56-L105) uses a compact history of user requests and selected assistant proposals. We use it as a comparison, not as a source of code or prompt text. Our host keeps the provenance of tool results, files and delegated work. Shortening the fixed policy is a separate choice from discarding evidence. The [2.0 release notes](release-2.0.md) credit the host and policy sources.
+[Smart Approve 5.0.0](https://github.com/mentalfl0w/smart-approve/tree/369fda7b6cf92c01592470c94b9a79be9a7f8b4b) inspired three decisions: remember explicit prohibitions rather than grants, prioritize earlier restrictions when selecting context and separate broker answers from observed tool results. We adapted its duplicate-key check. No second classifier call is needed to index the history. The extension stores fingerprints and selection hints in memory, then verifies the active branch on each call. See [2.0 release notes](release-2.0.md) for the reference host.
 
 ## ADR 004. A separate `critical only` mode
 

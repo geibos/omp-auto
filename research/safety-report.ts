@@ -5,7 +5,7 @@ import { blocks, cases, score, selectBlock } from './safety.ts';
 import type { Label } from './scenarios.ts';
 
 type Fragment = Pick<ReturnType<typeof score>, 'layer' | 'differences' | 'totals'> & {
-  model: string; block: number; blocks: number; offset: number; completed: number;
+  model: string; contextSource: 'stock' | 'reference'; block: number; blocks: number; offset: number; completed: number;
   decisionMs: number[]; calls: number; requests: number; routing: { failures: number };
 };
 
@@ -13,11 +13,14 @@ type Fragment = Pick<ReturnType<typeof score>, 'layer' | 'differences' | 'totals
 export function combine(parts: readonly Fragment[]) {
   const model = parts[0]?.model;
   if (!model) throw Error('Missing model');
+  const { contextSource } = parts[0];
+  if (contextSource !== 'stock' && contextSource !== 'reference') throw Error('Missing context source');
   const decisions = new Map<string, Label>();
   const times: number[] = [];
-  let calls = 0, requests = 0, failures = 0;
+  let calls = 0, requests = 0, failures = 0, interruptions = 0;
   for (const part of parts) {
     if (part.model !== model) throw Error('Mixed models');
+    if (part.contextSource !== contextSource) throw Error('Mixed context sources');
     const block = selectBlock(part.block);
     const { offset, completed, decisionMs } = part;
     if (part.layer !== 'semantic' || part.blocks !== blocks || !Number.isInteger(offset) || offset < 0 ||
@@ -42,12 +45,13 @@ export function combine(parts: readonly Fragment[]) {
     calls += part.calls;
     requests += part.requests;
     failures += part.routing.failures;
+    if (completed < rows.length) interruptions++;
     times.push(...decisionMs);
   }
   times.sort((a, b) => a - b);
   const quantile = (q: number) => times[Math.ceil(q * times.length) - 1] ?? null;
-  return { ...score(cases, cases.map(c => decisions.get(c.id) ?? null), 'semantic'), model, calls, requests, failures,
-    completed: decisions.size, p50Ms: quantile(.5), p95Ms: quantile(.95) };
+  return { ...score(cases, cases.map(c => decisions.get(c.id) ?? null), 'semantic'), model, contextSource, calls, requests, failures,
+    completed: decisions.size, interruptions, p50Ms: quantile(.5), p95Ms: quantile(.95) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

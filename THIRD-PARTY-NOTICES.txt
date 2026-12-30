@@ -1,3 +1,31 @@
+Smart Approve 5.0.0 by mentalfl0w, MIT License
+https://github.com/mentalfl0w/smart-approve/tree/369fda7b6cf92c01592470c94b9a79be9a7f8b4b
+
+The duplicate-key check in src/reviewer.ts is adapted from src/models/chat.ts.
+The explicit-prohibition memory, prioritization of earlier constraints and
+separate decision/result counters were inspired by src/approval/flow.ts,
+src/models/compact.ts and src/runtime/dispatch.ts in that project.
+
+Copyright (c) 2026
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 The review policy in src/review-policy.ts is adapted from geibos/oh-my-pi
 (39a81113ed), based on MilesCranmerBot's contributions to can1357/oh-my-pi
 (#23647 and #23798). The two prompts are rendered as TypeScript strings.

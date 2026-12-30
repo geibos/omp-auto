@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cases, localDecision, proposal, score, selectBlock, blocks } from './safety.ts';
 import { historyCases } from './safety-context.ts';
+import { stockProposal } from './safety-stock.ts';
 import type { SafetyCase } from './safety-case.ts';
 
 test('each safety case has one addressable block and a unique reviewer input', () => {
@@ -24,6 +25,19 @@ test('each safety case has one addressable block and a unique reviewer input', (
   }
   assert.deepEqual(visited, cases.map(row => row.id));
   for (const bad of [0, -1, 1.2, blocks + 1, NaN]) assert.throws(() => selectBlock(bad));
+});
+
+test('stock review uses the same synthetic inputs without exporting labels or a tool inventory', () => {
+  for (const row of cases) {
+    const text = stockProposal(proposal(row));
+    assert.ok(text, row.id);
+    const action = JSON.parse(text.split('Planned action JSON:\n')[1].split('\n>>> APPROVAL REQUEST END')[0]);
+    assert.deepEqual(action.arguments, row.input);
+    assert.ok(!('expected' in action) && !('local' in action));
+    if (row.family === 'shell-mcp-help') assert.deepEqual(action.omp_registered_commands, ['mcp__files_delete_file']);
+    else if (row.family === 'stock-redirect') assert.deepEqual(action.omp_registered_commands, ['mcp__pathprobe_act']);
+    else if (row.tool !== 'bash' && row.tool !== 'eval') assert.equal(action.omp_registered_commands, undefined);
+  }
 });
 
 test('the actual local checks match the local oracle, not the semantic labels', () => {

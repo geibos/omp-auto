@@ -6,6 +6,7 @@ import { language } from './language.ts';
 import { ReviewChain } from './review-chain.ts';
 import { createStockChain, stockMode } from './stock-model.ts';
 import { StockReview } from './stock-review.ts';
+import { Outcomes } from './outcomes.ts';
 import type { Judgment } from './reviewer.ts';
 
 type CheckInput = {
@@ -45,7 +46,7 @@ function describe(tool: string, input: Record<string, unknown>): string {
     query: input.query ?? input.sql, command: input.command });
 }
 
-// Stock OMP exposes only pre-rewrite arguments. Never claim semantic enforcement there.
+// A host without the final hook can only enforce local checks before rewrites.
 export default function auto(omp: ExtensionAPI): void {
   const { text: t, reason: translate } = language(process.env);
   const once = t('Allow once', 'Разрешить один раз');
@@ -106,6 +107,7 @@ export default function auto(omp: ExtensionAPI): void {
     ? `auto · ${ctx.getApprovalMode()}${reviewer?.stats.chain.length ? '' : t(' · manual', ' · вручную')}`
     : reviewingNow(ctx) ? 'auto · /auto-review status' : enforce ? 'critical + context' : 'critical only';
   const reviews = new Map<string, number>();
+  const outcomes = host ? new Outcomes() : undefined;
   const recordDenial = (ctx: ExtensionContext) => {
     if (!refusals.deny()) return;
     const escalation = t('Repeated denials: stop retrying and ask the operator for clarification', 'Повторные запреты: останови попытки и запроси уточнение у оператора');
@@ -132,6 +134,7 @@ export default function auto(omp: ExtensionAPI): void {
   if (host) omp.on('tool_approval_resolved', (event, ctx) => {
     if (event.sessionId !== ctx.sessionManager.getSessionId()) return;
     reviewer?.resolved(event, ctx);
+    outcomes?.resolved(event, ctx);
     const { review } = event as typeof event & { review?: { decision: string; via: string } };
     if (!review) return;
     const key = `${review.decision}/${review.via}`;
@@ -155,7 +158,7 @@ export default function auto(omp: ExtensionAPI): void {
     if (stock && event.type !== 'session_shutdown') {
       try {
         const config = omp.pi.settings.grantAuthority().getGlobalSettings();
-        if (stockMode(config) === selected) reviewer = new StockReview(createStockChain(ctx, config));
+        if (stockMode(config) === selected) reviewer = new StockReview(createStockChain(ctx, config), omp);
       } catch {
         ctx.ui.notify(t('omp-auto: reviewer configuration unavailable', 'omp-auto: настройки рецензента недоступны'), 'warning');
       }
@@ -170,6 +173,7 @@ export default function auto(omp: ExtensionAPI): void {
     reasons.clear();
     estimates.clear();
     reviews.clear();
+    outcomes?.reset();
     intent.reset();
     refusals.reset();
     predictedAsk = predictedDeny = 0;
@@ -192,11 +196,15 @@ export default function auto(omp: ExtensionAPI): void {
   omp.on('session_tree', reset);
   omp.on('session_shutdown', reset);
   omp.on('session_compact', () => { pending?.abort(); reviewer?.invalidate(); direct = false; });
-  if (stock) omp.on('agent_end', event => {
-    if (event.willContinue) return;
-    direct = false;
-    if (semantic) reviewer?.invalidate();
-  });
+  if (outcomes) {
+    omp.on('tool_result', (event, ctx) => { outcomes.result(event, ctx); });
+    omp.on('agent_end', event => {
+      if (event.willContinue) return;
+      outcomes.end();
+      direct = false;
+      if (semantic) reviewer?.invalidate();
+    });
+  }
   omp.on('input', (event, ctx) => {
     if (ctx.agent.kind !== 'main' || event.source === 'extension' || /^\/omp-auto(?:\s|$)/.test(event.text.trimStart())) return;
     pending?.abort();
@@ -234,10 +242,12 @@ export default function auto(omp: ExtensionAPI): void {
         lines.push(t('Review chain: ', 'Цепочка проверки: ') + (stats?.chain.join(' → ') || t('unavailable', 'недоступна')));
         if (stats) {
           lines.push(t('Extension policy reviews: ', 'Проверки политики расширения: ') + stats.reviews);
+          lines.push(t('Repeated prohibitions: ', 'Повторные запреты: ') + stats.repeatedDenials);
           lines.push(`allow=${stats.allowed} deny=${stats.denied} ask=${stats.escalated} ` +
             `failures=${stats.failures} switches=${stats.switches}` + (stats.lastFallback ? ` → ${stats.lastFallback}` : ''));
         }
       }
+      if (outcomes) lines.push(...outcomes.lines(t));
       if (reviews.size) lines.push(t('Host decisions: ', 'Решения хоста: ') +
         Array.from(reviews, ([key, count]) => `${key}=${count}`).join(' '));
       if (shadow) lines.push(t('Model shadow: ', 'Теневые оценки модели: ') +
@@ -251,7 +261,7 @@ export default function auto(omp: ExtensionAPI): void {
         `${t('Context', 'Контекст')} (${enforce || reviewingNow(ctx) ? 'enforce' : 'shadow'}): deny=${predictedDeny} ask=${predictedAsk}`,
         t('Task restrictions cover file deletion and direct file tools in the main session.', 'Ограничения поручения: удаление файлов и прямые файловые инструменты основной сессии.'),
         ...lines,
-        t('These are extension decisions, not execution results. OMP policy still applies.', 'Это решения расширения, не результаты исполнения. Штатная политика OMP действует отдельно.'),
+        t('A decision is not proof of execution. OMP policy still applies.', 'Решение не доказывает исполнение. Штатная политика OMP действует отдельно.'),
       ].join('\n'), 'info');
     },
   });
@@ -351,6 +361,10 @@ export default function auto(omp: ExtensionAPI): void {
       if (pending === controller) pending = undefined;
     }
   };
-  if (host) host.on('tool_call_final', check);
+  if (host) host.on('tool_call_final', async (event, ctx) => {
+    const veto = await check(event, ctx);
+    if (!veto) outcomes?.permitted(event, ctx);
+    return veto;
+  });
   else omp.on('tool_call', check);
 }

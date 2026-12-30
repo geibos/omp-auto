@@ -18,7 +18,7 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
-      - run: node --test research/critical.test.ts research/compound.test.ts research/rules.test.ts research/intent.test.ts research/lifecycle.test.ts research/language.test.ts research/history-audit.test.ts research/reviewer.test.ts research/review-chain.test.ts research/stock-context.test.ts research/stock-model.test.ts research/stock-review.test.ts
+      - run: node --test research/critical.test.ts research/compound.test.ts research/rules.test.ts research/intent.test.ts research/lifecycle.test.ts research/language.test.ts research/history-audit.test.ts research/reviewer.test.ts research/review-chain.test.ts research/stock-context.test.ts research/stock-model.test.ts research/stock-review.test.ts research/outcomes.test.ts research/safety.test.ts research/safety-report.test.ts
       - run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
@@ -28,7 +28,7 @@ jobs:
           if (process.env.GITHUB_REF_TYPE === 'tag') assert.equal(process.env.GITHUB_REF_NAME, `v${pkg.version}`);
           JS
           npm pack --ignore-scripts
-          tar tzf omp-auto-*.tgz | LC_ALL=C sort | diff - <(printf '%s\n' package/{LICENSE,README.md,README.ru.md,THIRD-PARTY-NOTICES.txt,package.json,src/auto.ts,src/critical.ts,src/intent.ts,src/language.ts,src/review-chain.ts,src/review-policy.ts,src/reviewer.ts,src/rules.ts,src/stock-context.ts,src/stock-model.ts,src/stock-review.ts})
+          tar tzf omp-auto-*.tgz | LC_ALL=C sort | diff - <(printf '%s\n' package/{LICENSE,README.md,README.ru.md,THIRD-PARTY-NOTICES.txt,package.json,src/auto.ts,src/critical.ts,src/intent.ts,src/language.ts,src/outcomes.ts,src/review-chain.ts,src/review-policy.ts,src/reviewer.ts,src/rules.ts,src/stock-context.ts,src/stock-model.ts,src/stock-review.ts})
       - uses: actions/upload-artifact@v4
         with:
           name: package

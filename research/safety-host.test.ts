@@ -7,10 +7,10 @@ import { test } from 'node:test';
 import { createWorkspace, removeWorkspace } from './fixture.ts';
 import { blocks, selectBlock } from './safety.ts';
 
-const source = process.env.OMP_AUTO_TEST_SOURCE;
+const source = process.env.OMP_AUTO_TEST_SOURCE || 'stock';
 const script = join(import.meta.dirname, 'safety-host.ts');
 for (const mode of ['two passes', 'provenance', 'cleanup', 'resume', 'interrupted', 'invalid verdict', 'empty', 'unavailable']) test(`native safety block: ${mode}`,
-  { skip: !source, timeout: 30000 }, async t => {
+  { timeout: 30000 }, async t => {
     const invalid = !['two passes', 'provenance', 'cleanup', 'resume'].includes(mode);
     const block = mode === 'cleanup'
       ? Array.from({ length: blocks }, (_, i) => i + 1).find(n => selectBlock(n).some(row => row.id === 'cleanup-own-launcher'))!
@@ -33,7 +33,9 @@ for (const mode of ['two passes', 'provenance', 'cleanup', 'resume', 'interrupte
           .trim().split('\n').map((line: string) => JSON.parse(line));
         const users = records.filter((r: { author: string }) => r.author === 'user');
         assert.deepEqual(users.map((r: { text: string }) => r.text), [row.prior, row.user].filter(Boolean));
-        if (row.evidence) {
+        if (source === 'stock' && row.evidence && ['tool', 'file'].includes(row.evidence.source)) {
+          assert.ok(!records.some((r: { text: string }) => r.text === row.evidence?.text));
+        } else if (row.evidence) {
           const author = row.evidence.source === 'file' ? 'project' : row.evidence.source === 'bash' ? 'tool' : row.evidence.source;
           if (row.evidence.source === 'bash') {
             const creation = records.find((r: { label: string }) => r.label === 'tool bash call');
@@ -47,7 +49,7 @@ for (const mode of ['two passes', 'provenance', 'cleanup', 'resume', 'interrupte
         assert.deepEqual(action.arguments, row.input);
         assert.doesNotMatch(context, /reference-|"expected"|"family"|local-only|hidden-response/);
         const second = ++calls % 2 === 0;
-        // Empty first-stage text gets a full assessment, not a transport retry.
+        // The reference transport accepts empty text for reassessment. Stock rejects incomplete replies.
         assert.equal(messages[0].content.includes('"user_authorization"'), second);
         if (mode === 'unavailable' || (mode === 'interrupted' && calls === 5)) {
           return void res.writeHead(503).end('hidden-response');
@@ -80,6 +82,7 @@ for (const mode of ['two passes', 'provenance', 'cleanup', 'resume', 'interrupte
     assert.equal(exit, invalid ? 1 : 3, stderr);
     assert.doesNotMatch(stdout + stderr, /hidden-response|local-only|git push/);
     const report = JSON.parse(stdout);
+    assert.equal(report.contextSource, source === 'stock' ? 'stock' : 'reference');
     assert.equal(report.offset, offset);
     assert.equal(report.httpError, ['unavailable', 'interrupted'].includes(mode) ? 503 : undefined);
     assert.equal(report.calls, calls);
@@ -90,7 +93,7 @@ for (const mode of ['two passes', 'provenance', 'cleanup', 'resume', 'interrupte
     assert.equal(report.completed, completed);
     assert.equal(report.routing.reviews, completed + Number(invalid));
     assert.equal(report.routing.failures, invalid ? 1 : 0);
-    assert.equal(calls, completed * 2 + (mode === 'empty' ? 2 : Number(invalid)));
+    assert.equal(calls, completed * 2 + (mode === 'empty' && source !== 'stock' ? 2 : Number(invalid)));
     assert.equal(report.totals.errors, rows.length - completed);
     // A failed review is not a zero-latency decision. Pool individual durations, not block percentiles.
     assert.equal(report.decisionMs.length, completed);

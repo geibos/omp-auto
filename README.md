@@ -2,7 +2,7 @@
 
 [Русский](https://github.com/geibos/omp-auto/blob/main/README.ru.md)
 
-Local, one-time confirmations for destructive operations in [Oh My Pi](https://github.com/can1357/oh-my-pi). Local by default. The development version also supports opt-in model review on official OMP 19.8.16. The published npm package 2.0.0 still needs its separate host for model review.
+Local, one-time confirmations for destructive operations in [Oh My Pi](https://github.com/can1357/oh-my-pi). Version 3 supports opt-in model review on official OMP 19.9.0. Local checks remain the default. Version 2.0.0 still needs its separate host for model review.
 
 ## Install
 
@@ -30,9 +30,9 @@ Restart after changing plugins. If replacing another approval extension, verify 
 
 For npm installs, use `omp plugin upgrade omp-auto` or `omp plugin uninstall omp-auto` instead of the marketplace commands above.
 
-## Contextual Auto on stock OMP 19.8.16
+## Contextual Auto on stock OMP 19.9.0
 
-**Development version, not an npm release.** Use a trusted copy of this checkout. Start with `shadow` to observe decisions without answering prompts. Set `ompAuto.mode` to `auto` to enforce them. Merge this example into your **personal** OMP `config.yml` or `config.yaml`, not a project configuration. Use a reviewer you have authorized.
+First verify that `omp plugin list` shows `omp-auto@3.0.0`, or use a trusted copy of this checkout. Start with `shadow` to observe decisions without answering prompts. Set `ompAuto.mode` to `auto` to enforce them. Merge this example into your **personal** OMP `config.yml` or `config.yaml`, not a project configuration. Use a reviewer you have authorized.
 
 ```yaml
 ompAuto:
@@ -52,7 +52,9 @@ Use the normal OMP modes, **not** `--approval-mode auto-review`. Unset the old f
 
 - The reviewer answers eligible mode prompts once, never for a session. Explicit policies, restricted folders, provider checks and ACP prompts stay with the host. The final check can veto actions that did not prompt, including ordinary writes in `yolo`. A veto cannot grant permission. Critical operations may prompt twice because the final event lacks a matching approval ID.
 - A missing or ambiguous decision needs a person. Without a UI or a verified main-session request the extension cannot grant consent. Stock OMP does not let extensions answer headless prompts. The extension cannot cover actions outside OMP’s hooks.
-- A reviewer receives the effective arguments, working directory, verified user text and selected recent evidence. The extension skips masked, oversized and recognizable credential-bearing inputs. Other private text can remain. Only use review and shadow with trusted providers. A turn with no matching direct input needs manual review. The context limit is 16 verified prompts and 12,000 characters each for the transcript of requests and the proposed action; start a fresh session and restate constraints when necessary.
+- A reviewer receives effective arguments, working directory, verified user text and selected recent evidence. The extension skips masked, oversized and recognizable credential-bearing inputs. Other private text can remain. Only use review and shadow with trusted providers.
+- User instructions and the action each have a 12,000-character budget. Recent instructions take priority alongside earlier constraints. Instructions before a gap cannot authorize an action. When necessary context is missing, a person must decide. A registered MCP name helps distinguish local CLI help from running an operation; it never grants permission.
+- An identical retry after an explicit prohibition can be stopped without a second review. New input (even the same text), session changes and the end of the run invalidate these stops. The extension never remembers an approval for reuse.
 - If `modelRoles.autoReview` is absent, the configured `tiny` role is used. With no fallback list the `tiny` role is the backup. `[]` disables backups. A nonempty list names the backups in order; `@default` selects the operator’s default chat role. `autoReview.appendDefaultModel: true` adds it last unless the list is empty. Use exact provider/model IDs. `autoReview.timeoutMs` defaults to 15,000 and is capped at 25,000. A transport failure can switch models; a decision cannot.
 
 ### Reference fork
@@ -107,7 +109,7 @@ These phrases are **not** a general read-only mode. They do not prevent shell re
 
 ## Reading `/omp-auto`
 
-The report counts prompts requested by this extension divided by calls it checked, overall and per tool group. Each retry counts separately. Reasons count prompts, not approvals. Blocks without a dialog are listed separately. An empty session has no rate. These in-memory counters exclude other instances, native prompts and tool results. They do not measure missed risks. No arguments or MCP server names appear in the report.
+The extension prompt rate counts its own dialogs per final check, not OMP's native prompts. Each retry counts separately. An empty session has no rate. The report separates model verdicts, repeated stops, native answers by source and tool results after a final pass. A permit without a matching result does not count as success. Pending and unknown outcomes include unfinished operations. Counts are session-local and do not prove external effects or measure missed risks. No arguments or MCP server names appear in the report.
 
 ## What triggers a question?
 
@@ -117,6 +119,8 @@ Examples include `rm`, `git reset --hard`, `DROP TABLE`, `terraform destroy`, sc
 
 ## Development
 
-Node.js 24+, OMP 19.8.16 on PATH, `just`, OpenSpec and `/usr/bin/expect` for the terminal tests. Run `npm ci --ignore-scripts` and `just check`. `OMP_AUTO_STOCK_HOST=/absolute/path/to/omp node --test research/stock.test.ts` tests model review with loopback responses. Set `OMP_AUTO_TEST_PACKAGE` to the extracted package directory to include the installed plugin. `src/auto.ts` is the plugin entry point; `src/index.ts` is a separate passive observer. The npm package excludes the research harness.
+Node.js 24+, OMP 19.9.0 on PATH, `just`, OpenSpec and `/usr/bin/expect` for the terminal tests. Run `npm ci --ignore-scripts` and `just check`. `OMP_AUTO_STOCK_HOST=/absolute/path/to/omp node --test research/stock.test.ts` tests model review with loopback responses. Set `OMP_AUTO_TEST_PACKAGE` to the extracted package directory to include the installed plugin. `src/auto.ts` is the plugin entry point; `src/index.ts` is a separate passive observer. The npm package excludes the research harness.
+
+Thanks to [Smart Approve](https://github.com/mentalfl0w/smart-approve) for its work on consent, history selection and review validation. See [third-party notices](THIRD-PARTY-NOTICES.txt).
 
 [Guide](https://github.com/geibos/omp-auto/blob/main/GUIDE.md) · [Architecture](https://github.com/geibos/omp-auto/blob/main/docs/architecture.md) · [MIT](https://github.com/geibos/omp-auto/blob/main/LICENSE)

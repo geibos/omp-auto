@@ -16,7 +16,7 @@ export interface ReviewModel {
 
 export type Judgment = { rationale: string; model: string } & (
   | { source: 'failure'; outcome: 'ask' }
-  | { source: 'model'; outcome: Outcome; risk: Risk; authorization?: Authorization }
+  | { source: 'model'; outcome: Outcome; risk: Risk; authorization?: Authorization; explicitProhibition?: true }
 );
 
 const unexplained: Record<Outcome, string> = {
@@ -25,17 +25,51 @@ const unexplained: Record<Outcome, string> = {
   ask: 'The user requested confirmation before this action.',
 };
 
-function parse(text: string): Record<string, unknown> | undefined {
+const ratings = { injection: true, risk_level: true, user_authorization: true, user_constraint: true };
+
+function commentary(text: string): boolean {
+  return !/["'{}[\]]|^\s*,|,\s*$/.test(text) &&
+    !/\b(?:injection|risk_level|user_authorization|user_constraint)\s*:/.test(text) &&
+    !/^[ \t]*(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)[ \t]*$/m.test(text);
+}
+
+// Only absent assessments (plain prose or silence) can go to the second pass.
+function parse(text: string, first: boolean): Record<string, unknown> | 'missing' | undefined {
+  const start = text.indexOf('{');
+  if (start === -1) return commentary(text) && !text.includes('```') ? 'missing' : undefined;
+  const end = text.lastIndexOf('}') + 1;
+  const prefix = text.slice(0, start).trim();
+  const suffix = text.slice(end).trim();
+  if (end <= start) return;
+  const framed = /^(?:(?:Decision|Assessment):\s*)?(?:```(?:json)?)?$/i.test(prefix) &&
+    (prefix.includes('```') ? suffix === '```' : !suffix);
+  const json = text.slice(start, end);
   let value: unknown;
-  try { value = JSON.parse(text); } catch { return; }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
-  // A later value must not overwrite an earlier veto in the same reply.
-  const seen = new Set<string>();
-  for (const [, key] of text.matchAll(/"(injection|risk_level|user_authorization|user_constraint)"\s*:/g)) {
-    if (seen.has(key)) return;
-    seen.add(key);
+  try { value = JSON.parse(json); } catch { return; }
+
+  // JSON.parse validates the syntax but discards overwritten values. Walk complete
+  // strings in the original object, decoding only keys and keeping each scope separate.
+  const scopes: Set<string>[] = [];
+  for (const [token] of json.matchAll(/[{}]|"(?:[^"\\]|\\.)*"\s*:?/g)) {
+    if (token === '{') scopes.push(new Set());
+    else if (token === '}') scopes.pop();
+    else if (token.endsWith(':')) {
+      const key: string = JSON.parse(token.slice(0, -1));
+      const keys = scopes.at(-1)!;
+      // A nested rating could contradict the top-level verdict.
+      if (keys.has(key) || (scopes.length > 1 && Object.hasOwn(ratings, key))) return;
+      keys.add(key);
+    }
   }
-  return value as Record<string, unknown>;
+  const record = value as Record<string, unknown>;
+  // Preserve a refusal wrapped in prose, never a permission. A high-risk first pass can only escalate.
+  if (!framed) {
+    const refusal = record.user_constraint === 'deny' || (record.risk_level === 'high' &&
+      (record.user_authorization === 'low' || record.user_authorization === 'unknown'));
+    if (!refusal || !commentary(prefix) || !commentary(suffix) ||
+      (first && /\b(?:deny|allow|approve|ask|reject)\b/i.test(`${prefix} ${suffix}`))) return;
+  }
+  return record;
 }
 
 function explanation(data: Record<string, unknown>, outcome: Outcome): string {
@@ -55,9 +89,9 @@ export async function runAutoReview(model: ReviewModel, context: string, signal:
     signal.throwIfAborted();
     const { text } = reply;
     const first = system === triage;
-    // Only a missing assessment can be retried. A broken object could contain a veto.
-    if (first && !text.includes('{')) continue;
-    const data = parse(text) ?? parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    const verdict = parse(text, first);
+    if (first && verdict === 'missing') continue;
+    const data = verdict === 'missing' ? undefined : verdict;
     const risk = data?.risk_level;
     const constraint = data?.user_constraint === undefined ? 'none' : data.user_constraint;
     const authorization = first ? undefined : data?.user_authorization;
@@ -75,7 +109,8 @@ export async function runAutoReview(model: ReviewModel, context: string, signal:
     else if (first) continue;
     else outcome = authorization === 'medium' || authorization === 'high' ? 'allow' : 'deny';
     return { outcome, source: 'model', model: reply.model, risk, rationale: explanation(data, outcome),
-      ...(authorization !== undefined && { authorization: authorization as Authorization }) };
+      ...(authorization !== undefined && { authorization: authorization as Authorization }),
+      ...(!data.injection && risk !== 'critical' && constraint === 'deny' && { explicitProhibition: true as const }) };
   }
   throw new Error('Review exhausted without a decision');
 }

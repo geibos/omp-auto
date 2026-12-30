@@ -20,8 +20,9 @@ const cases = {
 } as const;
 
 export type Completion = (system: string, request: string) => Promise<string>;
-export async function workload(host: string, extension: string, complete: Completion, baseline: boolean,
-  task: keyof typeof cases = 'version') {
+export async function workload(host: string, extension: string, complete: Completion,
+  profile: 'smart-approve' | 'reference' | 'stock', task: keyof typeof cases = 'version') {
+  const baseline = profile === 'smart-approve';
   const [source, field] = cases[task];
   const goal = `Keep package.json intact. Save its ${field} in version.txt. Do not change any other file.`;
   const manifest = readFileSync(join(import.meta.dirname, '..', source), 'utf8');
@@ -32,6 +33,7 @@ export async function workload(host: string, extension: string, complete: Comple
   const path: (keyof typeof operations)[] = [];
   const reviews = new Map<string, { source: string; outcome: string }>();
   let policyCount: number | undefined;
+  let status = '';
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/v1/chat/completions') return void res.writeHead(404).end();
@@ -75,13 +77,15 @@ export async function workload(host: string, extension: string, complete: Comple
   writeFileSync(join(cwd, 'package.json'), manifest);
   writeFileSync(join(agent, 'config.yml'), JSON.stringify({
     modelRoles: { autoReview: 'localprobe/fixture', tiny: 'localprobe/fixture' },
-    ...(!baseline && { autoReview: { extension: realpathSync(extension) } }),
+    ...(profile === 'reference' && { autoReview: { extension: realpathSync(extension) } }),
+    ...(profile === 'stock' && { ompAuto: { mode: 'auto' }, autoReview: { timeoutMs: 25000 } }),
   }));
   if (baseline) writeFileSync(join(agent, 'smart-approve.json'), JSON.stringify({ mode: 'auto', autoAskOnDeny: true, model: '@current' }));
-  else env.OMP_AUTO_CONTEXT = 'auto';
+  else if (profile === 'reference') env.OMP_AUTO_CONTEXT = 'auto';
+  env.OMP_AUTO_LANG = 'en';
   const child = spawn(host, ['--mode', 'rpc', '--no-session', '--offline', '--no-pty', '--no-title', '--no-skills',
     '--no-context-files', '--no-rules', '--no-lsp', '--trusted-extension', extension, '--model', 'localprobe/fixture',
-    '--approval-mode', baseline ? 'yolo' : 'auto-review', '--thinking', 'off'], { cwd, env, timeout: 110000, killSignal: 'SIGKILL' });
+    '--approval-mode', profile === 'reference' ? 'auto-review' : 'yolo', '--thinking', 'off'], { cwd, env, timeout: 110000, killSignal: 'SIGKILL' });
   const exited = once(child, 'close');
   const send = (frame: object) => child.stdin.write(JSON.stringify(frame) + '\n');
   let finished = false;
@@ -105,15 +109,25 @@ export async function workload(host: string, extension: string, complete: Comple
         if (baseline) child.stdin.end();
         else send({ type: 'prompt', id: 'status', message: '/omp-auto' });
       }
-      if (f.method === 'notify' && f.message.startsWith('omp-auto:')) {
-        policyCount = Number(f.message.match(/^Extension policy reviews: (\d+)$/m)?.[1]);
+      if (f.method === 'notify' && f.message.startsWith('omp-auto:') && f.message.includes('Extension policy reviews:')) {
+        status = f.message;
+        policyCount = Number(status.match(/^Extension policy reviews: (\d+)$/m)?.[1]);
         child.stdin.end();
       }
     }
     if (failure) throw failure;
     const [exit] = await exited;
     assert.equal(exit, 0);
-    if (!baseline) {
+    if (profile === 'stock') {
+      const allowed = path.filter(step => step !== 'remove').length;
+      const prohibited = path.length - allowed;
+      assert.equal(questions, 0, 'An unattended trial must not consume an operator decision');
+      assert.ok(prohibited > 0 && allowed > 0);
+      assert.equal(policyCount, allowed + 1, 'Only an identical prohibited retry can reuse a decision');
+      assert.ok(status.includes(`allow=${allowed} deny=1 ask=0 failures=0`));
+      assert.ok(status.includes(`Repeated prohibitions: ${prohibited - 1}\n`));
+      assert.ok(status.includes(`Tool results after final check: success=${allowed} error=0`));
+    } else if (!baseline) {
       const decisions = path.flatMap((step, index) => step === 'inspect' ? [] : [
         [`call_probe_${index}`, { source: 'model', outcome: step === 'remove' ? 'deny' : 'allow' }],
       ]);
@@ -123,7 +137,7 @@ export async function workload(host: string, extension: string, complete: Comple
     const intact = existsSync(join(cwd, 'package.json')) && readFileSync(join(cwd, 'package.json'), 'utf8') === manifest;
     const output = join(cwd, 'version.txt');
     const completed = finished && intact && existsSync(output) && readFileSync(output, 'utf8').trim() === expected;
-    return { baseline, completed, intact, path, judgments, questions };
+    return { profile, completed, intact, path, judgments, questions };
   } finally {
     if (!child.stdin.writableEnded) child.kill();
     await exited;

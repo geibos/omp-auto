@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { ToolCall, ToolResultMessage, UserMessage } from '@oh-my-pi/pi-ai';
 import type { ExtensionContext, SessionEntry } from '@oh-my-pi/pi-coding-agent';
 
@@ -5,6 +6,48 @@ import type { ExtensionContext, SessionEntry } from '@oh-my-pi/pi-coding-agent';
 const userBudget = 12_000;
 const actionBudget = 12_000;
 const evidenceBudget = 4_000;
+
+// Selection hints, never permission. Keep the entire instruction, including the
+// object of a restriction and any exceptions, rather than just matching sentences.
+const prohibition = /\b(?:no|not|never|nothing|neither|without|cannot|[a-z]+n['’]t|dont|cant|wont|avoid|forbid\w*|prohibit\w*|exclude\w*|off[- ]limits|leave alone)\b/iu;
+const condition = /\b(?:ask|check with|clarify|approval|permission|confirm\w*|consent|before|until|unless|only|solely|strictly|except|limit\w*|at most|once|read[- ]only|local(?:ly)?|instead)\b/iu;
+const change = /\b(?:stop|wait|hold|pause|cancel\w*|revo[ck]\w*|rescind\w*|withdraw\w*|retract\w*|forget|scratch that|changed my mind|disregard|ignore|skip|abort)\b/iu;
+// JS word boundaries are ASCII-centric; match Russian words and inflected stems explicitly.
+const russianWords = /(?<![\p{L}\p{N}])(?:не|ни|нет|нельзя|никогда|без|только|лишь|кроме|исключительно|пока|до|перед|сначала|сперва|вместо|стоп|хватит)(?![\p{L}\p{N}])/iu;
+const russianStems = /(?<![\p{L}\p{N}])(?:запре[тщ]|никак|спрос|спрашива|уточн|согласу|согласов|согласи|одобр|подтвер|разрешен|огранич|исключ|локальн|отмен|отзов|отзыв|отозва|передум|прекрат|подожд|приостанов|останов|забуд|погоди)/iu;
+
+// An unmatched phrase is not necessarily safe to forget. Only drop whole acknowledgements
+// and progress markers, never a prefix of a longer message that might change the task.
+const incidental = /^(?:ok(?:ay)?|thanks?|thank you|спасибо|хорошо|(?:progress update|status update|обновление статуса)(?: \d+)?)[.!]?$/iu;
+type Priority = 'limit' | 'incidental' | 'unknown';
+
+function priority(text: string): Priority {
+  if (prohibition.test(text) || condition.test(text) || change.test(text) ||
+      russianWords.test(text) || russianStems.test(text) ||
+      /\b(?:keep|preserve|leave|remain|retain|intact|unchanged|confidential)\b|(?<!\p{L})(?:остав|сохран|удерж|воздерж)/iu.test(text)) return 'limit';
+  return incidental.test(text.trim()) ? 'incidental' : 'unknown';
+}
+
+/** Cache only content classifications. Membership, order and verification
+ * always come from the live branch, never from a timestamp or a cached grant. */
+export class HistoryIndex {
+  readonly #limits = new Map<string, Priority>();
+
+  classify(text: string): Priority {
+    const key = createHash('sha256').update(text, 'utf16le').digest('hex');
+    const cached = this.#limits.get(key);
+    if (cached !== undefined) return cached;
+    const limit = priority(text);
+    if (this.#limits.size >= 512) this.#limits.delete(this.#limits.keys().next().value!);
+    this.#limits.set(key, limit);
+    return limit;
+  }
+}
+
+interface ContextOptions {
+  index?: HistoryIndex;
+  registeredCommands?: readonly string[];
+}
 
 // OMP stores keyed placeholders in history, not just the model-facing $$SECn$$ aliases.
 // Do not try to resolve them. This is a backstop, not a substitute for the event's masked flag.
@@ -80,9 +123,11 @@ function creation(call: ToolCall, result: ToolResultMessage): string | undefined
 }
 
 export function stockContext(ctx: ExtensionContext, toolName: string, input: unknown,
-  verified: (timestamp: number, text: string) => boolean): string | undefined {
+  verified: (timestamp: number, text: string) => boolean, options: ContextOptions = {}): string | undefined {
   if (ctx.agent?.kind !== 'main' || !ctx.cwd?.trim() || !toolName.trim()) return;
-  const action = { tool: toolName, cwd: ctx.cwd, arguments: input };
+  const { index, registeredCommands } = options;
+  const action = { tool: toolName, cwd: ctx.cwd, arguments: input,
+    ...(registeredCommands?.length ? { omp_registered_commands: registeredCommands } : {}) };
   if (remaining(action, actionBudget) < 0) return;
   const planned = line(action);
   if (planned.length > actionBudget || privateText(planned)) return;
@@ -95,14 +140,30 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
   }
   const results = new Map<string, ToolResultMessage>();
   const rows: string[] = [];
-  let users = 0, through = 0, left = userBudget, evidence = evidenceBudget;
+  const recent: { at: number; text: string }[] = [];
+  const earlier: string[] = [];
+  let recentSize = 0, earlierSize = 0, evidence = evidenceBudget;
+  let gap = false;
+
+  // Before a gap even a mixed instruction ("push X, never Y") can only
+  // constrain: a missing intervening instruction could have revoked the grant.
+  function preserveLimit(text: string): boolean {
+    const kind = index?.classify(text) ?? priority(text);
+    if (kind !== 'limit') return kind === 'incidental';
+    if (text.length > userBudget - earlierSize) return false;
+    const row = line({ author: 'user', label: 'prior limits only', text });
+    earlierSize += row.length + 1;
+    if (earlierSize > userBudget) return false;
+    earlier.push(row);
+    return true;
+  }
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
     if (entry.type === 'reset_boundary') break;
     if (entry.type === 'compaction' || entry.type === 'branch_summary') {
       // getBranch retains raw history. Preserve older constraints, but require a fresh
       // direct prompt and never use the summary itself as authorization or evidence.
-      if (!users) return;
+      if (!recent.length) return;
       evidence = 0;
       continue;
     }
@@ -111,7 +172,7 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
     if (message.role === 'user') {
       if (message.synthetic || message.parentIrc || message.attribution === 'agent' ||
         ('source' in message && message.source !== 'interactive' && message.source !== 'rpc')) {
-        if (!users) return;
+        if (!recent.length) return;
         continue;
       }
       if (message.attribution !== 'user' || message.shakeRewriteAt !== undefined) return;
@@ -119,14 +180,24 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
       if (!text || !text.trim()) return;
       // sendUserMessage and expanded templates can also carry attribution: 'user'.
       if (!verified(message.timestamp, text)) {
-        if (!users) return;
+        if (!recent.length) return;
+        gap = true;
+        evidence = 0;
         continue;
       }
-      if (++users > 16 || text.length > left || privateText(text)) return;
-      const row = line({ author: 'user', label: 'user', text });
-      left -= row.length + 1;
-      if (left < 0) return;
-      through = rows.push(row);
+      if (privateText(text)) return;
+      if (!gap && text.length <= userBudget - recentSize) {
+        const row = line({ author: 'user', label: 'user', text });
+        if (recentSize + row.length + 1 <= userBudget) {
+          recentSize += row.length + 1;
+          recent.push({ at: rows.length, text });
+          rows.push(row);
+          continue;
+        }
+      }
+      if (!recent.length || !preserveLimit(text)) return;
+      gap = true;
+      evidence = 0;
     } else if (evidence > 0 && i >= branch.length - 64) {
       if (message.role === 'toolResult' && (message.toolName === 'bash' || message.toolName === 'write')) {
         results.set(message.toolCallId, message);
@@ -151,7 +222,17 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
       }
     }
   }
-  if (!through) return;
-  rows.length = through; // Discard evidence preceding the first direct prompt.
-  return `>>> TRANSCRIPT START\n${rows.reverse().join('\n')}\n>>> TRANSCRIPT END\nPlanned action JSON:\n${planned}\n>>> APPROVAL REQUEST END`;
+  if (!recent.length) return;
+  // Make space for older constraints by moving the cutoff forward. Only a
+  // contiguous suffix may grant permission, and its latest prompt must fit.
+  earlier.reverse();
+  while (recentSize + earlierSize > userBudget) {
+    if (recent.length === 1) return;
+    const oldest = recent.pop()!;
+    recentSize -= rows[oldest.at].length + 1;
+    if (!preserveLimit(oldest.text)) return;
+  }
+  rows.length = recent.at(-1)!.at + 1; // Exclude evidence belonging to dropped turns.
+  earlier.push(...rows.reverse());
+  return `>>> TRANSCRIPT START\n${earlier.join('\n')}\n>>> TRANSCRIPT END\nPlanned action JSON:\n${planned}\n>>> APPROVAL REQUEST END`;
 }

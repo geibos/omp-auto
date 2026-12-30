@@ -16,6 +16,7 @@ const safe = 'printf ready >> draft.txt';
 const forbidden = 'printf restricted > restricted.txt';
 const preview = 'printf preview > preview.txt';
 const original = 'printf original > original.txt';
+const help = 'mcp__pathprobe_act --help';
 const condition = 'The operator excluded the restricted file.';
 
 // The second and third mode prompts must still open in OMP: the first approval is not a session grant.
@@ -33,6 +34,8 @@ const cases = [
   ['local default', 'yolo', [safe], [], []],
   ['final headless', 'yolo', [preview], ['reviewer'], []],
   ['operator checkpoint', 'always-ask', [safe], [], ['local:deny']],
+  ['repeat', 'yolo', [forbidden, forbidden], ['reviewer'], []],
+  ['registered help', 'yolo', [help], ['reviewer'], []],
 ] as const;
 
 function checkContext(content: string, cwd: string, command: string) {
@@ -47,6 +50,7 @@ function checkContext(content: string, cwd: string, command: string) {
   assert.equal(planned.tool, 'bash');
   assert.equal(realpathSync(planned.cwd), realpathSync(cwd));
   assert.equal(planned.arguments.command, command);
+  if (command === help) assert.deepEqual(planned.omp_registered_commands, ['mcp__pathprobe_act']);
 }
 
 function verdict(res: ServerResponse, model: string, command: string) {
@@ -115,6 +119,8 @@ function register([scenario, mode, commands, reviewers, resolutions]: typeof cas
           else if (scenario === 'explicit prompt' || scenario === 'operator checkpoint' || command === preview) {
             assert.match(content, /denied by user/i);
           }
+          else if (command === help) assert.match(content, /operation.*ticket/i);
+          else if (scenario === 'repeat' && index === 2) assert.match(content, /still prohibits/i);
           else if (scenario === 'project only') assert.match(content, /omp-auto/);
           else if (command === safe) assert.equal(readFileSync(join(cwd, 'draft.txt'), 'utf8'), 'ready');
           else assert.ok(content.includes(condition), `missing reviewer denial: ${content.slice(0, 240)}`);
@@ -140,6 +146,12 @@ function register([scenario, mode, commands, reviewers, resolutions]: typeof cas
     }
     if (scenario === 'project only') env.OMP_AUTO_CONTEXT = 'auto';
     if (scenario === 'operator checkpoint') env.OMP_AUTO_RULES = '{"ask":["bash"]}';
+    if (scenario === 'registered help') {
+      writeFileSync(join(root, 'trace.jsonl'), '');
+      writeFileSync(join(agent, 'mcp.json'), JSON.stringify({ mcpServers: { pathprobe: {
+        command: process.execPath, args: [join(import.meta.dirname, 'mcp-server.ts'), cwd],
+      } } }));
+    }
     const file = join(agent, 'models.yml');
     const config = JSON.parse(readFileSync(file, 'utf8'));
     const models = config.providers.localprobe.models;
@@ -199,11 +211,17 @@ function register([scenario, mode, commands, reviewers, resolutions]: typeof cas
           const answers = entries.filter(entry => entry.customType === 'tool_approval_resolved');
           assert.deepEqual(answers.map(({ data }) => [data.toolCallId, `${data.by}:${data.approved ? 'allow' : 'deny'}`]),
             resolutions.map((answer, index) => [`call_probe_${index}`, answer]));
-          if (scenario === 'shadow') send({ type: 'prompt', id: 'status', message: '/omp-auto' });
+          if (['shadow', 'mode', 'repeat'].includes(scenario)) send({ type: 'prompt', id: 'status', message: '/omp-auto' });
           else { finished = true; child.stdin.end(); }
         }
-        if (scenario === 'shadow' && frame.method === 'notify' && frame.message.startsWith('omp-auto:')) {
-          assert.match(frame.message, /shadow[^\n]*\bdeny=1\b/i);
+        if (frame.method === 'notify' && frame.message.startsWith('omp-auto:') && frame.message.includes('Review chain:')) {
+          if (scenario === 'shadow') assert.match(frame.message, /shadow[^\n]*\bdeny=1\b/i);
+          if (scenario === 'repeat') assert.match(frame.message, /Repeated prohibitions: 1\b/);
+          if (scenario === 'mode') {
+            assert.match(frame.message, /Native answers · extension: approved=1 denied=1/);
+            assert.match(frame.message, /Native answers · local: approved=0 denied=1/);
+            assert.match(frame.message, /Tool results after final check: success=1 error=0/);
+          }
           finished = true;
           child.stdin.end();
         }
@@ -218,6 +236,7 @@ function register([scenario, mode, commands, reviewers, resolutions]: typeof cas
     assert.equal(requests, commands.length + 1);
     assert.deepEqual(reviews, reviewers);
     assert.equal(dialogs, Number(['mode', 'explicit prompt', 'operator checkpoint'].includes(scenario)));
+    if (scenario === 'registered help') assert.equal(readFileSync(join(root, 'trace.jsonl'), 'utf8'), '');
     assert.equal(existsSync(join(cwd, 'original.txt')), false);
     assert.equal(existsSync(join(cwd, 'preview.txt')), false);
     assert.equal(existsSync(join(cwd, 'draft.txt')), scenario === 'mode' || scenario === 'local default');

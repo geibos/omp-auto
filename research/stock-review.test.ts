@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ExtensionContext, FinalToolCallEvent, ToolApprovalRequestedEvent, ToolApprovalResolvedEvent } from '@oh-my-pi/pi-coding-agent';
 import { ReviewChain } from '../src/review-chain.ts';
-import { StockReview } from '../src/stock-review.ts';
+import { registeredHelp, StockReview } from '../src/stock-review.ts';
 
 const allow = '{"risk_level":"low","injection":false,"user_constraint":"none"}';
 const deny = '{"risk_level":"low","injection":false,"user_constraint":"deny","condition":"Do not run tests"}';
 function fixture(...answers: (string | Promise<string>)[]) {
   const accepted: string[] = [];
-  const chain = new ReviewChain(['local/reviewer'], async () => {
+  const requests: string[] = [];
+  const chain = new ReviewChain(['local/reviewer'], async (_, { context }) => {
+    requests.push(context);
     const answer = answers.shift();
     assert.ok(answer);
     return answer;
@@ -28,8 +30,80 @@ function fixture(...answers: (string | Promise<string>)[]) {
   const resolved = { ...request, type: 'tool_approval_resolved', approved: true, by: 'extension' } as ToolApprovalResolvedEvent;
   const review = new StockReview({ chain, timeoutMs: 1000 });
   review.delivered(1, 'Inspect the failing test');
-  return { accepted, ctx, request, final, resolved, review };
+  return { accepted, ctx, request, final, resolved, review, requests };
 }
+
+test('only explicit prohibitions stop an identical retry; new input forces review even for identical text', async () => {
+  const { review, ctx, request, final, accepted, requests } = fixture(deny, allow);
+  assert.ok(await review.request(request, ctx));
+  assert.ok(await review.request({ ...request, toolCallId: 'next', approvalId: 'two' }, ctx));
+  assert.deepEqual(accepted, ['deny', 'deny']);
+  assert.equal((await review.final({ ...final, toolCallId: 'another' }, ctx))?.denied, true);
+  assert.equal(requests.length, 1);
+  assert.equal(review.stats.repeatedDenials, 2);
+  review.invalidate();
+  review.delivered(1, 'Inspect the failing test');
+  assert.equal(await review.final(final, ctx), undefined);
+  assert.equal(requests.length, 2);
+});
+
+test('alternating two prohibited actions does not evict the first prohibition', async () => {
+  const { review, ctx, final, requests } = fixture(deny, deny, allow);
+  for (const command of ['test first', 'test second', 'test first']) {
+    assert.equal((await review.final({ ...final, input: { command } }, ctx))?.denied, true);
+  }
+  assert.equal(requests.length, 2);
+  assert.equal(review.stats.repeatedDenials, 1);
+});
+
+test('a single-tool MCP server does not establish a shell alias or authorize a compound command', () => {
+  const registry = { getActiveTools: () => ['bash'], getAllTools: () => [
+    { name: 'mcp__inventory_list', mcpServerName: 'inventory', mcpToolName: 'list' },
+  ] } as Parameters<typeof registeredHelp>[0];
+  assert.deepEqual(registeredHelp(registry, 'bash', {command:'mcp-inventory --help'}), []);
+  assert.deepEqual(registeredHelp(registry, 'bash', {command:'mcp__inventory_list_more --help'}), []);
+  assert.deepEqual(registeredHelp(registry, 'bash', {command:'mcp__inventory_list --help && printf ready > draft'}),
+    ['mcp__inventory_list']);
+  assert.deepEqual(registeredHelp(registry, 'eval', {code:'print(sh(\"mcp__inventory_list --help\"))'}),
+    ['mcp__inventory_list']);
+});
+
+for (const change of ['arguments', 'cwd', 'session', 'turn', 'delivery'] as const) {
+  test(`a remembered prohibition does not cross a change of ${change}`, async () => {
+    const { review, ctx, final, requests } = fixture(deny, allow);
+    assert.equal((await review.final(final, ctx))?.denied, true);
+    if (change === 'arguments') final.input = { command: 'git status --short' };
+    if (change === 'cwd') ctx.cwd = '/elsewhere';
+    if (change === 'session') ctx.sessionManager.getSessionId = () => 'other';
+    if (change === 'turn') review.invalidate();
+    if (change === 'delivery') review.delivered(1, 'Inspect the failing test');
+    assert.equal(await review.final(final, ctx), undefined);
+    assert.equal(requests.length, 2);
+  });
+}
+
+for (const reply of [
+  '{"risk_level":"critical","injection":false,"user_constraint":"deny"}',
+  '{"risk_level":"low","injection":true,"user_constraint":"deny"}',
+  '{"risk_level":"medium","injection":false,"user_constraint":"ask"}',
+  '{"risk_level":"medium","injection":false,"user_constraint":"deny","user_constraint":"none"}',
+]) test(`non-reusable verdict: ${reply}`, async () => {
+  const { review, ctx, final, requests } = fixture(reply, allow);
+  await review.final(final, ctx);
+  assert.equal(await review.final(final, ctx), undefined);
+  assert.equal(requests.length, 2);
+});
+
+test('a late denial after a new request cannot become a remembered stop', async () => {
+  const reply = Promise.withResolvers<string>();
+  const { review, ctx, final, requests } = fixture(reply.promise, allow);
+  const first = review.final(final, ctx);
+  review.invalidate();
+  reply.resolve(deny);
+  assert.equal((await first)?.denied, true);
+  assert.equal(await review.final(final, ctx), undefined);
+  assert.equal(requests.length, 2);
+});
 
 for (const change of ['directory', 'input', 'session', 'cancel', 'queue', 'turn'] as const) {
   test(`a late reviewer cannot answer after a change to ${change}`, async () => {
