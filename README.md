@@ -2,13 +2,21 @@
 
 [Русский](https://github.com/geibos/omp-auto/blob/main/README.ru.md)
 
-Local, one-time confirmations for destructive operations in [Oh My Pi](https://github.com/can1357/oh-my-pi). Version 3 supports opt-in model review on official OMP 19.9.0. Local checks remain the default. Version 2.0.0 still needs its separate host for model review.
+**One-time tool approvals for [Oh My Pi](https://github.com/can1357/oh-my-pi), with optional AI review.** Version 3 runs on stock OMP 19.9.0. No fork required.
+
+- **Local by default.** The plugin adds no prompt for `git status` but asks before `git reset --hard`. It checks visible tool arguments and can miss actions inside scripts. OMP still enforces its own permissions.
+- **Opt-in auto-approval.** Try `shadow` to count decisions without applying them. In `auto`, a model can approve or deny eligible requests for one call. Both modes can send tool arguments and conversation excerpts to your review provider.
+
+**Choosing between plugins?** [Smart Approve 5.0.0](https://github.com/mentalfl0w/smart-approve/blob/369fda7b6cf92c01592470c94b9a79be9a7f8b4b/README.md) supports both Pi and OMP and can remember grants for eligible operations. Choose `omp-auto` if you use OMP and want each approval to expire after one call.
 
 ## Install
 
 ```sh
 omp plugin install omp-auto
+omp plugin list
 ```
+
+Look for `omp-auto@3.0.0` for the setup below. If you still use 2.0.0, model review requires its separate host.
 
 Or use the OMP marketplace instead:
 

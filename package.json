@@ -1,7 +1,7 @@
 {
   "name": "omp-auto",
   "version": "3.0.0",
-  "description": "Local safety checks and opt-in model review for Oh My Pi.",
+  "description": "One-time tool approvals for Oh My Pi (OMP). Local safety checks by default, optional AI review and auto-approval.",
   "author": "Evgeniy Kramsakov",
   "license": "MIT",
   "repository": "github:geibos/omp-auto",
@@ -10,7 +10,11 @@
     "oh-my-pi",
     "omp-plugin",
     "omp-extension",
-    "approval"
+    "approval",
+    "auto-approval",
+    "auto-approve",
+    "tool-calls",
+    "ai-safety"
   ],
   "files": [
     "src/auto.ts",
