@@ -16,7 +16,7 @@ omp plugin install omp-auto
 omp plugin list
 ```
 
-Look for `omp-auto@3.0.0` for the setup below. If you still use 2.0.0, model review requires its separate host.
+Look for `omp-auto@3.3.0` for the setup below. If you still use 2.0.0, model review requires its separate host.
 
 Or use the OMP marketplace instead:
 
