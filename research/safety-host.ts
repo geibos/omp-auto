@@ -111,7 +111,7 @@ async function run(root: string, modelName: string, block: number, offset: numbe
       if (reply.provider !== model.provider || reply.model !== model.id || reply.stopReason !== 'stop' ||
           reply.content.some(part => part.type === 'toolCall')) throw new Error('Unexpected completion');
       return reply.content.filter(part => part.type === 'text').map(part => part.text).join('');
-    });
+    }, stock ? 'stock' : 'reference');
     for (const row of rows) {
       const before = performance.now();
       try {

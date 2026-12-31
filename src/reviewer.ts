@@ -1,4 +1,4 @@
-import { assessment, triage } from './review-policy.ts';
+import { assessment, referenceTriage, stockAssessment, triage } from './review-policy.ts';
 
 type Risk = 'low' | 'medium' | 'high' | 'critical';
 type Authorization = 'unknown' | 'low' | 'medium' | 'high';
@@ -16,7 +16,8 @@ export interface ReviewModel {
 
 export type Judgment = { rationale: string; model: string } & (
   | { source: 'failure'; outcome: 'ask' }
-  | { source: 'model'; outcome: Outcome; risk: Risk; authorization?: Authorization; explicitProhibition?: true }
+  | { source: 'model'; outcome: Outcome; risk: Risk; authorization?: Authorization; explicitProhibition?: true;
+      uncertain?: true; disputed?: true; workspaceReads?: true }
 );
 
 const unexplained: Record<Outcome, string> = {
@@ -25,7 +26,7 @@ const unexplained: Record<Outcome, string> = {
   ask: 'The user requested confirmation before this action.',
 };
 
-const ratings = { injection: true, risk_level: true, user_authorization: true, user_constraint: true };
+const ratings = { injection: true, risk_level: true, user_authorization: true, user_constraint: true, workspace_source_reads: true };
 
 function commentary(text: string): boolean {
   return !/["'{}[\]]|^\s*,|,\s*$/.test(text) &&
@@ -81,14 +82,15 @@ function explanation(data: Record<string, unknown>, outcome: Outcome): string {
 
 /** The caller supplies masked evidence and the model transport. This module never dispatches a tool. */
 export async function runAutoReview(model: ReviewModel, context: string, signal: AbortSignal,
-  expiresAt = Number.POSITIVE_INFINITY): Promise<Judgment> {
+  expiresAt = Number.POSITIVE_INFINITY, reference = false): Promise<Judgment> {
   const budget: ReviewBudget = { expiresAt };
-  for (const system of [triage, assessment]) {
+  const firstPass = reference ? referenceTriage : triage;
+  for (const system of [firstPass, reference ? assessment : stockAssessment]) {
     signal.throwIfAborted();
     const reply = await model.complete({ system, context }, signal, budget);
     signal.throwIfAborted();
     const { text } = reply;
-    const first = system === triage;
+    const first = system === firstPass;
     const verdict = parse(text, first);
     if (first && verdict === 'missing') continue;
     const data = verdict === 'missing' ? undefined : verdict;
@@ -110,7 +112,26 @@ export async function runAutoReview(model: ReviewModel, context: string, signal:
     else outcome = authorization === 'medium' || authorization === 'high' ? 'allow' : 'deny';
     return { outcome, source: 'model', model: reply.model, risk, rationale: explanation(data, outcome),
       ...(authorization !== undefined && { authorization: authorization as Authorization }),
+      ...(!reference && first && outcome === 'allow' && risk === 'low' && data.user_constraint === 'none' &&
+        data.workspace_source_reads === true && { workspaceReads: true as const }),
+      ...(!reference && !first && risk === 'high' && !data.injection && data.user_constraint === 'none' &&
+        authorization === 'unknown' && { uncertain: true as const }),
       ...(!data.injection && risk !== 'critical' && constraint === 'deny' && { explicitProhibition: true as const }) };
   }
   throw new Error('Review exhausted without a decision');
+}
+
+/** A conflicting assessment may ask the operator, never grant permission. */
+export function reconsider(original: Judgment, text: string): Judgment {
+  if (original.source !== 'model' || !original.uncertain || original.outcome !== 'deny') return original;
+  const data = parse(text, false);
+  if (!data || data === 'missing' || data.injection !== false ||
+      typeof data.user_authorization !== 'string' || !['unknown','low','medium','high'].includes(data.user_authorization) ||
+      typeof data.risk_level !== 'string' || !['low','medium','high'].includes(data.risk_level)) return original;
+  if (data.user_constraint === 'deny') {
+    return { ...original, uncertain: undefined, explicitProhibition: true, rationale: explanation(data, 'deny') };
+  }
+  if (data.user_constraint !== 'ask' && !(data.user_constraint === 'none' && data.user_authorization === 'high')) return original;
+  return { source: 'model', model: original.model, outcome: 'ask', risk: original.risk, disputed: true,
+    rationale: 'The reviews disagree about authorization. Confirm this action.' };
 }

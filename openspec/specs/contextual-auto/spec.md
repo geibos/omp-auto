@@ -150,3 +150,59 @@ Stock review SHALL preserve explicit operator constraints under long histories, 
 #### Scenario: Approval without success
 - **WHEN** a tool is approved but fails or never runs
 - **THEN** the session reports the decision separately and does not count execution as successful
+
+### Requirement: Verified stock handoffs
+The extension SHALL use only matched operator text, trusted interactive answers and live delegated evidence to review an action. Neither a task description nor tool output may grant permission.
+
+#### Scenario: Input with attachments or slash syntax
+- **WHEN** an operator submits text with images or a leading slash
+- **THEN** only matching text can be reviewed, never image bytes or an expanded template
+
+#### Scenario: Operator answer
+- **WHEN** a built-in form returns a verified selection
+- **THEN** its answer is distinguished from the question; timeouts, cancellation and unverified results cannot grant consent
+
+#### Scenario: Delegated action
+- **WHEN** a child requests a tool
+- **THEN** a live matching task may use the parent's operator evidence, but missing authority or an unanswered question cannot grant execution
+
+### Requirement: Bounded stock review
+The extension SHALL avoid redundant review work without removing explicit constraints or host checks, and report handoff causes without payloads.
+
+#### Scenario: Context budget
+- **WHEN** history grows
+- **THEN** older evidence may constrain but never restore permission across a gap, and unrepresentable limits require a human
+
+#### Scenario: Review economy
+- **WHEN** a refusal is ambiguous
+- **THEN** further assessment is bounded by the original deadline and cannot reverse a veto or a required confirmation
+
+#### Scenario: Operator diagnostics
+- **WHEN** the reviewer yields a decision to a person
+- **THEN** the operator can see the cause without revealing the arguments
+
+### Requirement: Stock review continuity
+The extension SHALL preserve restrictions when projecting older evidence. It MUST NOT reuse a prior verdict or treat a summary as consent.
+
+#### Scenario: Unrepresentable constraint
+- **WHEN** verified restrictions cannot be preserved in the bounded input
+- **THEN** the decision requires a person or fails closed
+
+#### Scenario: Restart
+- **WHEN** an operator resumes a persistent session and sends a fresh request
+- **THEN** only evidence verified against the same session, directory and branch may provide historical context, never a stored permission
+
+### Requirement: Scoped review reuse
+The extension SHALL restrict local read shortcuts to verified task scopes and isolate prompt reuse by session and model.
+
+#### Scenario: Delegated read
+- **WHEN** a linked agent requests a local read
+- **THEN** sensitive, nonlocal, ambiguous and unverified inputs remain subject to review
+
+#### Scenario: Changed evidence
+- **WHEN** the operator input, identity, relevant history or effective action changes
+- **THEN** cached context cannot transfer approval to the new action
+
+#### Scenario: Cache disabled
+- **WHEN** operator settings disable prompt caching
+- **THEN** the transport does not opt back in

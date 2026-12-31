@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { ToolCall, ToolResultMessage, UserMessage } from '@oh-my-pi/pi-ai';
 import type { ExtensionContext, SessionEntry } from '@oh-my-pi/pi-coding-agent';
+import type { Forms } from './forms.ts';
 
 // Separate UTF-16 budgets: optional evidence can never crowd out a limit or the action.
 const userBudget = 12_000;
@@ -28,10 +29,33 @@ function priority(text: string): Priority {
   return incidental.test(text.trim()) ? 'incidental' : 'unknown';
 }
 
-/** Cache only content classifications. Membership, order and verification
+export function mayRestrictBookkeeping(text: string): boolean {
+  return priority(text) === 'limit' || /\b(?:to-?do|checklist|wait|plan|bookkeeping|instructions?|tools?)\b|спис[ко]|план|задач|инструмент|жд[аи]|ожида/iu.test(text);
+}
+
+/** Cache formatting and classification only. Membership, order and verification
  * always come from the live branch, never from a timestamp or a cached grant. */
 export class HistoryIndex {
   readonly #limits = new Map<string, Priority>();
+  readonly #rows = new Map<string, string>();
+  #size = 0;
+  hits = 0;
+
+  clearRows(): void {
+    this.#rows.clear();
+    this.#size = 0;
+  }
+
+  user(text: string, label: 'user' | 'prior limits only'): string {
+    const key = label + '\0' + text;
+    const cached = this.#rows.get(key);
+    if (cached) { this.hits++; return cached; }
+    const row = line({author:'user', label, text});
+    if (this.#size + row.length > 2 * userBudget) this.clearRows();
+    this.#rows.set(key, row);
+    this.#size += row.length;
+    return row;
+  }
 
   classify(text: string): Priority {
     const key = createHash('sha256').update(text, 'utf16le').digest('hex');
@@ -46,6 +70,10 @@ export class HistoryIndex {
 
 interface ContextOptions {
   index?: HistoryIndex;
+  delivered?: (timestamp: number) => boolean;
+  restored?: ReadonlySet<number>;
+  forms?: Forms;
+  childCwd?: string;
   registeredCommands?: readonly string[];
 }
 
@@ -87,7 +115,7 @@ function remaining(value: unknown, budget: number, depth = 0): number {
 }
 
 function prompt(message: UserMessage): string | undefined {
-  if (message.historyRewriteAt !== undefined || message.richText?.some(part => typeof part !== 'string' && part.type !== 'md')) return;
+  if (message.richText?.some(part => typeof part !== 'string' && part.type !== 'md')) return;
   const { content } = message;
   if (typeof content === 'string') return content;
   let text = '';
@@ -126,7 +154,9 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
   verified: (timestamp: number, text: string) => boolean, options: ContextOptions = {}): string | undefined {
   if (ctx.agent?.kind !== 'main' || !ctx.cwd?.trim() || !toolName.trim()) return;
   const { index, registeredCommands } = options;
-  const action = { tool: toolName, cwd: ctx.cwd, arguments: input,
+  if (options.childCwd !== undefined && !options.childCwd.trim()) return;
+  const action = { tool: toolName, cwd: options.childCwd ?? ctx.cwd, arguments: input,
+    ...(options.childCwd && { delegated: true, parentCwd: ctx.cwd }),
     ...(registeredCommands?.length ? { omp_registered_commands: registeredCommands } : {}) };
   if (remaining(action, actionBudget) < 0) return;
   const planned = line(action);
@@ -142,18 +172,24 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
   const rows: string[] = [];
   const recent: { at: number; text: string }[] = [];
   const earlier: string[] = [];
-  let recentSize = 0, earlierSize = 0, evidence = evidenceBudget;
+  const earlierText: string[] = [];
+  let recentSize = 0, earlierSize = 0, earlierChars = 0, evidence = evidenceBudget;
   let gap = false;
+  const formIds = new Set<string>();
+  let oldestForm = -1;
 
   // Before a gap even a mixed instruction ("push X, never Y") can only
   // constrain: a missing intervening instruction could have revoked the grant.
   function preserveLimit(text: string): boolean {
+    // An unfamiliar instruction may still constrain the task. Retain it verbatim, never as a grant.
     const kind = index?.classify(text) ?? priority(text);
-    if (kind !== 'limit') return kind === 'incidental';
-    if (text.length > userBudget - earlierSize) return false;
-    const row = line({ author: 'user', label: 'prior limits only', text });
+    if (kind === 'incidental') return true;
+    // Even the most compact JSON array needs the full text of each non-incidental instruction.
+    if (text.length > userBudget - earlierChars) return false;
+    earlierChars += text.length;
+    earlierText.push(text);
+    const row = index?.user(text, 'prior limits only') ?? line({ author: 'user', label: 'prior limits only', text });
     earlierSize += row.length + 1;
-    if (earlierSize > userBudget) return false;
     earlier.push(row);
     return true;
   }
@@ -161,21 +197,81 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
     const entry = branch[i];
     if (entry.type === 'reset_boundary') break;
     if (entry.type === 'compaction' || entry.type === 'branch_summary') {
-      // getBranch retains raw history. Preserve older constraints, but require a fresh
-      // direct prompt and never use the summary itself as authorization or evidence.
-      if (!recent.length) return;
+      // A live delivery must still match its original row. A summary cannot replace it.
+      if (!recent.length && (entry.type !== 'compaction' || !options.delivered)) return;
       evidence = 0;
       continue;
     }
     if (entry.type !== 'message') continue;
     const { message } = entry;
+    if (message.role === 'toolResult' && message.toolName === 'ask' && options.forms) {
+      const submission = options.forms.read(message);
+      if (submission === undefined) continue;
+      if (!submission || privateText(submission) || formIds.has(message.toolCallId)) {
+        if (!recent.length) return;
+        gap = true;
+        evidence = 0;
+        continue;
+      }
+      formIds.add(message.toolCallId);
+      if (options.forms.restored(message.toolCallId)) {
+        if (!recent.length) return;
+        gap = true;
+        evidence = 0;
+      }
+      if (gap) {
+        if (!preserveLimit(submission)) return;
+      } else {
+        const row = line({ author: 'user', label: 'form submission', text: submission });
+        oldestForm = rows.length;
+        recentSize += row.length + 1;
+        if (recentSize > userBudget) return;
+        rows.push(row);
+      }
+      continue;
+    }
     if (message.role === 'user') {
       if (message.synthetic || message.parentIrc || message.attribution === 'agent' ||
         ('source' in message && message.source !== 'interactive' && message.source !== 'rpc')) {
         if (!recent.length) return;
         continue;
       }
-      if (message.attribution !== 'user' || message.shakeRewriteAt !== undefined) return;
+      // Older sessions can contain opaque payloads. They were never delivered to this reviewer.
+      if (options.delivered && !options.delivered(message.timestamp)) {
+        if (!recent.length) return;
+        gap = true;
+        evidence = 0;
+        continue;
+      }
+      if (message.attribution !== 'user' || message.shakeRewriteAt !== undefined || message.historyRewriteAt !== undefined) return;
+      if (options.restored?.has(message.timestamp)) {
+        if (!recent.length) return;
+        gap = true;
+        evidence = 0;
+      }
+      // A previous screenshot breaks continuity. A verified caption may constrain, never authorize.
+      if (typeof message.content !== 'string' && message.content.some(part => part.type === 'image')) {
+        if (message.richText?.some(part =>
+          typeof part !== 'string' && part.type !== 'image' && part.type !== 'md')) return;
+        let caption: string | undefined;
+        for (const part of message.content) {
+          if (part.type === 'image') continue;
+          if (part.type !== 'text' || caption !== undefined) return;
+          caption = part.text;
+        }
+        if (!recent.length) {
+          if (!options.delivered || !caption?.trim() || !verified(message.timestamp, caption) || privateText(caption)) return;
+          const row = line({ author: 'user', label: 'caption (images omitted)', text: caption });
+          recentSize += row.length + 1;
+          if (recentSize > userBudget) return;
+          recent.push({ at: rows.length, text: caption });
+          rows.push(row);
+        } else if (caption && verified(message.timestamp, caption) &&
+          (privateText(caption) || !preserveLimit(caption))) return;
+        gap = true;
+        evidence = 0;
+        continue;
+      }
       const text = prompt(message);
       if (!text || !text.trim()) return;
       // sendUserMessage and expanded templates can also carry attribution: 'user'.
@@ -187,7 +283,7 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
       }
       if (privateText(text)) return;
       if (!gap && text.length <= userBudget - recentSize) {
-        const row = line({ author: 'user', label: 'user', text });
+        const row = index?.user(text, 'user') ?? line({ author: 'user', label: 'user', text });
         if (recentSize + row.length + 1 <= userBudget) {
           recentSize += row.length + 1;
           recent.push({ at: rows.length, text });
@@ -226,12 +322,21 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
   // Make space for older constraints by moving the cutoff forward. Only a
   // contiguous suffix may grant permission, and its latest prompt must fit.
   earlier.reverse();
+  earlierText.reverse();
   while (recentSize + earlierSize > userBudget) {
-    if (recent.length === 1) return;
+    if (recent.length === 1) {
+      // Pack chronology, not a model-written summary. Preserve each message boundary and exception.
+      const packed = line({ author: 'user', label: 'prior limits only', text: JSON.stringify(earlierText) });
+      if (packed.length + 1 + recentSize > userBudget) return;
+      earlier.length = 0;
+      earlier.push(packed);
+      break;
+    }
     const oldest = recent.pop()!;
     recentSize -= rows[oldest.at].length + 1;
     if (!preserveLimit(oldest.text)) return;
   }
+  if (oldestForm > recent.at(-1)!.at) return;
   rows.length = recent.at(-1)!.at + 1; // Exclude evidence belonging to dropped turns.
   earlier.push(...rows.reverse());
   return `>>> TRANSCRIPT START\n${earlier.join('\n')}\n>>> TRANSCRIPT END\nPlanned action JSON:\n${planned}\n>>> APPROVAL REQUEST END`;

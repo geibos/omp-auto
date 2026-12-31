@@ -28,7 +28,7 @@ export class Intent {
   private readonly queued: { id: string; rules: ReturnType<typeof constraints> }[] = [];
 
   submit(text: string, source: 'rpc' | 'interactive' | 'extension'): void {
-    if (source === 'extension' || !text.trim() || text.trimStart().startsWith('/')) return;
+    if (source === 'extension' || !text.trim() || /^\/omp-auto(?:\s|$)/.test(text.trimStart())) return;
     if (this.queued.length >= 32) this.invalidate();
     this.queued.push({ id: fingerprint(text), rules: constraints(text) });
   }

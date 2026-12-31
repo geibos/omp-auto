@@ -1,0 +1,2 @@
+## Decisions
+Use live OMP session identities, not files or parent-generated text, for delegation. Bind form answers to the built-in tool lifecycle. Project exact operator text, not template expansions or pixels. Keep missing evidence fail-closed. Limit diagnostics to counts, causes, reviewer routes and timing. Use one absolute deadline for the entire decision. Measure identical inputs before each install and after the last one.

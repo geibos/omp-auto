@@ -1,0 +1,2 @@
+## Decisions
+Keep the current prompt separate from old limits. Use a bounded projection of whole messages; ambiguity falls back to a person. Check local evidence against the live session and active branch. Never persist raw approval context or verdicts. A child must be linked to a live parent and remain within a narrow read scope. Isolate prompt affinity by reviewer and session, respecting operator settings. Use a fixed offline workload and isolated OMP profiles for tests.

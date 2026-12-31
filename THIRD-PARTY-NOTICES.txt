@@ -2,6 +2,10 @@ Smart Approve 5.0.0 by mentalfl0w, MIT License
 https://github.com/mentalfl0w/smart-approve/tree/369fda7b6cf92c01592470c94b9a79be9a7f8b4b
 
 The duplicate-key check in src/reviewer.ts is adapted from src/models/chat.ts.
+The separation of earlier constraints from the active request in long
+sessions is also informed by the evidence index in src/models/compact.ts.
+The shared artifact-manager identity used to bind a subagent to a live
+parent in src/delegation.ts was inspired by src/runtime/session.ts.
 The explicit-prohibition memory, prioritization of earlier constraints and
 separate decision/result counters were inspired by src/approval/flow.ts,
 src/models/compact.ts and src/runtime/dispatch.ts in that project.
@@ -29,6 +33,18 @@ SOFTWARE.
 The review policy in src/review-policy.ts is adapted from geibos/oh-my-pi
 (39a81113ed), based on MilesCranmerBot's contributions to can1357/oh-my-pi
 (#23647 and #23798). The two prompts are rendered as TypeScript strings.
+The treatment of form answers and delegated operator evidence was inspired
+by Guard's context model (MilesCranmerBot/oh-my-pi, cbead31aff71).
+Guard's routing.ts also inspired separate treatment of local bookkeeping.
+Its distinction between local and remote reads informed the narrower
+read-only task scope. The per-turn rendering cache follows the separation
+of conversation evidence from decisions in Guard and Smart Approve.
+Guard's separation of trusted history from summaries inspired the
+restart boundary; the local verification receipts are specific to omp-auto.
+Splitting evidence from the pending action on Responses transports was
+inspired by Guard's reviewMessages in src/guard/model.ts at the same revision.
+Guard's reviewer.ts inspired independent reassessment of uncertain
+refusals. Unlike Guard, disagreement here never permits execution.
 
 MIT License
 

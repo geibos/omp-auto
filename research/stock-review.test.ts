@@ -33,6 +33,22 @@ function fixture(...answers: (string | Promise<string>)[]) {
   return { accepted, ctx, request, final, resolved, review, requests };
 }
 
+test('a fresh verified prompt resumes review after a screenshot in a long restored session', async () => {
+  const {review, ctx, request, accepted, requests} = fixture(allow);
+  const current = ctx.sessionManager.getBranch();
+  const old = {type:'message', message:{role:'user', timestamp:-1, richText:[{type:'paste'}], content:'private pasted history'}};
+  const screenshot = {type:'message', message:{role:'user', timestamp:0, attribution:'user', steering:true,
+    richText:[{type:'image'}, 'Why the prompt?'], content:[{type:'text', text:'Why the prompt?'}, {type:'image', data:'private-image'}]}};
+  review.delivered(0, 'Why the prompt?');
+  review.delivered(1, 'Inspect the failing test');
+  ctx.sessionManager.getBranch = () => [old, screenshot, ...current] as typeof current;
+  await review.request(request, ctx);
+  assert.deepEqual(accepted, ['once']);
+  assert.equal(requests.length, 1);
+  assert.doesNotMatch(requests[0], /private-image|private pasted history/);
+  assert.match(requests[0], /prior limits only/);
+});
+
 test('only explicit prohibitions stop an identical retry; new input forces review even for identical text', async () => {
   const { review, ctx, request, final, accepted, requests } = fixture(deny, allow);
   assert.ok(await review.request(request, ctx));

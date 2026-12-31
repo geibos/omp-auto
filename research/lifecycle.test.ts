@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 import auto, { type ApprovalReviewer } from '../src/auto.ts';
-import { assessment, triage } from '../src/review-policy.ts';
+import { assessment, referenceTriage as triage } from '../src/review-policy.ts';
 
 // Deliver a late positive reply even if the UI ignored cancellation.
 function gate(capabilities: object = {}) {
@@ -54,6 +54,17 @@ test('the registered policy counts one review across fallback and both passes, i
   assert.match(report, policyCount(1));
   assert.match(report, /deny\/model=1/);
   assert.doesNotMatch(report, /private/);
+});
+
+test('a compatible host keeps its two-pass refusal when authorization is unknown', async () => {
+  const { review } = reviewerGate();
+  const systems: string[] = [];
+  const result = await review({ ...request(), async complete(_route, system) {
+    systems.push(system);
+    return '{"risk_level":"high","user_authorization":"unknown","user_constraint":"none","injection":false}';
+  } });
+  assert.equal(result.outcome, 'deny');
+  assert.deepEqual(systems, [triage, assessment]);
 });
 
 test('host cancellation reaches the pending attempt without retrying or counting a late allow', async () => {

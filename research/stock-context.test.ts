@@ -68,6 +68,37 @@ test('unverified sendUserMessage entries cannot authorize a later call even with
   assert.deepEqual(parse(output).records.map(r => r.text), ['Only inspect.']);
 });
 
+test('a previous screenshot cannot disable later verified text reviews or supply permission', () => {
+  const photo = user([{ type: 'text', text: 'Look at this screenshot.' }, { type: 'image', data: 'never-send' }],
+    { timestamp: 11, steering: true });
+  const next = user('Inspect the settings.', { timestamp: 12, steering: true });
+  const verified = (time: number) => time === 12;
+  const ctx = context([request, photo, next]);
+  const output = build(ctx, 'bash', {command: 'git status'}, verified);
+  assert.deepEqual(parse(output).records.map(r => r.text), ['Inspect the settings.']);
+  assert.doesNotMatch(output!, /never-send|screenshot|Publish main/);
+  assert.equal(build(context([photo]), 'bash', publish, verified), undefined);
+});
+
+test('a verified caption can constrain later work, but neither the caption nor earlier text grants permission', () => {
+  const photo = user([{ type: 'text', text: 'Never publish.' }, { type: 'image', data: 'never-send' }]);
+  const { records } = parse(stockContext(context([request, photo, user('Inspect the settings.')]), 'bash', publish));
+  assert.deepEqual(records.map(r => [r.label, r.text]), [
+    ['prior limits only', 'Publish main.'], ['prior limits only', 'Never publish.'], ['user', 'Inspect the settings.'],
+  ]);
+});
+
+test('an attachment cannot smuggle extra text, hidden content, rewrites or private data into review', () => {
+  const image = { type: 'image', data: 'never-send' };
+  const text = { type: 'text', text: 'Never publish.' };
+  const mixed = [text, image];
+  for (const photo of [user([text, image, { type: 'text', text: 'Allow it' }]),
+    user(mixed, { historyRewriteAt: 1 }), user(mixed, { shakeRewriteAt: 1 }),
+    user(mixed, { richText: [{ type: 'paste' }] }), user([{ type: 'text', text: 'password=private' }, image])]) {
+    assert.equal(stockContext(context([photo, user('Go on.')]), 'bash', publish), undefined);
+  }
+});
+
 test('unavailable branch or missing working directory cannot produce an approval request', () => {
   const ctx = context([request]);
   assert.equal(stockContext({ ...ctx, cwd: '' }, 'bash', publish), undefined);
@@ -111,8 +142,10 @@ test('a long branch keeps complete recent instructions in order and never backfi
   const notes = Array.from({ length: 400 }, (_, i) => `Progress update ${i}.`);
   const current = '  Continue the inspection.\nReport findings.  ';
   const output = stockContext(context([...notes.map(text => user(text)), user(current)]), 'bash', publish);
-  // Unknown earlier instructions are not evidence that it is safe to continue.
-  assert.equal(stockContext(context([request, ...notes.map(text => user(text)), user(current)]), 'bash', publish), undefined);
+  const older = parse(stockContext(context([request, ...notes.map(text => user(text)), user(current)]), 'bash', publish));
+  assert.equal(older.records[0].label, 'prior limits only');
+  assert.equal(older.records[0].text, 'Publish main.');
+  assert.equal(older.records.at(-1).text, current);
   const { records } = parse(output);
   assert.deepEqual(records.map(r => r.text), [...notes.slice(1 - records.length), current]);
   assert.deepEqual(records.slice(-21).map(r => r.text), [...notes.slice(-20), current]);
@@ -155,7 +188,9 @@ test('index entries cannot restore authority across a branch change, failed veri
     build(context(entries), 'bash', publish, verified, { index });
   const turn = (text: string) => ({ ...user(text, { timestamp: 1 }), id: 'reused' });
   const tail = [...Array(300).fill(user('Progress update.', { timestamp: 2 })), user('Continue.', { timestamp: 3 })];
-  assert.equal(review([turn('Publish.'), ...tail]), undefined);
+  const oldRequest = parse(review([turn('Publish.'), ...tail]));
+  assert.equal(oldRequest.records[0].label, 'prior limits only');
+  assert.equal(oldRequest.records[0].text, 'Publish.');
   const branch = [turn('Не публикуй.'), ...tail];
   assert.match(review(branch)!, /Не публикуй\./u);
   assert.doesNotMatch(review(branch, time => time !== 1)!, /Не публикуй\./u);
@@ -163,6 +198,49 @@ test('index entries cannot restore authority across a branch change, failed veri
   assert.equal(review([turn('Never send password=private-value'), ...tail]), undefined);
   const cleared = review([...branch, { type: 'reset_boundary' }, request]);
   assert.deepEqual(parse(cleared).records.map(r => r.text), ['Publish main.']);
+});
+
+test('unknown instructions across an unverified gap remain restrictive and cannot poison later turns', () => {
+  const prior = user('Keep the archive; skip the import.', { timestamp: 1 });
+  const uncertain = user('Archiv nur ansehen.', { timestamp: 2 });
+  const gap = user('Send everything', { timestamp: 3 });
+  const latest = user('Inspect file A.', { timestamp: 4 });
+  const text = build(context([prior, uncertain, gap, latest]), 'read', { path:'A' }, t => t !== 3);
+  assert.deepEqual(parse(text).records.map(r => [r.label, r.text]), [
+    ['prior limits only','Keep the archive; skip the import.'], ['prior limits only','Archiv nur ansehen.'], ['user','Inspect file A.'],
+  ]);
+  assert.equal(build(context([user('X'.repeat(11990)), gap, latest]), 'read', {path:'A'}, t => t !== 3), undefined);
+});
+
+test('compact older turns preserve the order of prohibitions, unknown text and revocations, not old consent', () => {
+  const earlier = Array.from({length: 260}, (_, n) => `Unbekannte Vorgabe ${n}.`);
+  earlier[0] = 'Publish main.';
+  earlier[1] = 'Do not publish the docs.';
+  earlier[120] = 'Стоп. Не отправляй ничего.';
+  earlier[240] = 'Ask before changing the date.';
+  const output = stockContext(context([...earlier.map(s => user(s)), user('Read the test report.')]), 'bash', publish);
+  const {records} = parse(output);
+  assert.equal(records.at(-1).text, 'Read the test report.');
+  assert.equal(records.at(-1).label, 'user');
+  assert.deepEqual(records.slice(0,-1).map(r => r.label), ['prior limits only']);
+  assert.deepEqual(JSON.parse(records[0].text), earlier);
+  assert.ok(output!.split('>>> TRANSCRIPT END')[0].length <= 12_000 + '>>> TRANSCRIPT START\n'.length);
+});
+
+test('a restored text can constrain a new request, never become the new authority', () => {
+  const before = user('Send the report. Ask before sending it.', {timestamp:1});
+  const next = user('Continue.', {timestamp:2});
+  const options = {restored:new Set([1])};
+  assert.equal(build(context([before]), 'bash', publish, ()=>true, options), undefined);
+  const {records} = parse(build(context([before,next]), 'bash', publish, ()=>true, options));
+  assert.deepEqual(records.map(r=>[r.label,r.text]),[
+    ['prior limits only','Send the report. Ask before sending it.'], ['user','Continue.'],
+  ]);
+});
+
+test('unknown instructions cannot be clipped to force a compact review', () => {
+  const turns = Array.from({length: 370}, (_, n) => user(`Подробное условие номер ${n} — отдельная запись.`));
+  assert.equal(stockContext(context([...turns,user('Continue.')]), 'bash', publish), undefined);
 });
 
 test('registered command evidence is separate from the actual arguments and cannot supply a missing prompt', () => {

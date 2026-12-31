@@ -1,4 +1,5 @@
-import type { AssistantMessage, Effort } from '@oh-my-pi/pi-ai';
+import { randomUUID } from 'node:crypto';
+import type { AssistantMessage, Effort, UserMessage } from '@oh-my-pi/pi-ai';
 import type { ExtensionContext } from '@oh-my-pi/pi-coding-agent';
 import { InvalidReviewReply, ReviewChain } from './review-chain.ts';
 
@@ -73,21 +74,35 @@ export function reviewText(result: AssistantMessage, model: Pick<Model, 'provide
   return text;
 }
 
-export function createStockChain(ctx: ExtensionContext, config: unknown): { chain: ReviewChain; timeoutMs: number } {
+// Separate reusable evidence from the changing action only on responses transports.
+function messages(context: string, split: boolean): UserMessage[] {
+  const at = split ? context.indexOf('\nPlanned action JSON:\n') : -1;
+  const timestamp = Date.now();
+  if (at < 0) return [{role:'user', content:context, timestamp}];
+  return [{role:'user', content:context.slice(0,at+1), timestamp},
+    {role:'user', content:context.slice(at+1), timestamp}];
+}
+
+export function createStockChain(ctx: ExtensionContext, config: unknown) {
+  const retention = setting(config,'providers.cacheRetention');
+  if (retention !== undefined && retention !== 'auto' && retention !== 'short' && retention !== 'long' && retention !== 'none') throw invalid;
+  const cacheRetention = retention === 'auto' ? undefined : retention;
+  const cacheEnabled = (cacheRetention ?? process.env.PI_CACHE_RETENTION) !== 'none';
+  const usage = { metered: 0, cacheRead: 0 };
   const timeout = setting(config, 'autoReview.timeoutMs');
   if (timeout !== undefined && (typeof timeout !== 'number' || !Number.isSafeInteger(timeout) || timeout <= 0)) throw invalid;
   const append = flag(config, 'autoReview.appendDefaultModel');
   const offline = flag(config, 'models.offline') || flag(config, 'models.noJudge');
   const fallbacks = setting(config, 'retry.fallbackChains.autoReview');
   if (fallbacks !== undefined && !Array.isArray(fallbacks)) throw invalid;
-  const routes = new Map<string, { model: Model; reasoning?: Effort; disableReasoning: boolean }>();
+  const routes = new Map<string, { model: Model; reasoning?: Effort; disableReasoning: boolean; promptCacheKey?: string }>();
   const add = (selector: unknown) => {
     if (selector === '@default') selector = setting(config, 'modelRoles.default');
     if (selector === undefined) return;
     const route = resolve(ctx, selector, offline);
     if (!route) return;
     const name = `${route.model.provider}/${route.model.id}`;
-    if (!routes.has(name)) routes.set(name, route);
+    if (!routes.has(name)) routes.set(name, { ...route, promptCacheKey: cacheEnabled ? randomUUID() : undefined });
   };
   const primary = setting(config, 'modelRoles.autoReview');
   add(primary === undefined ? setting(config, 'modelRoles.tiny') : primary);
@@ -99,7 +114,7 @@ export function createStockChain(ctx: ExtensionContext, config: unknown): { chai
   if (append && fallbacks?.length !== 0) add('@default');
 
   const chain = new ReviewChain([...routes.keys()], async (name, request, signal) => {
-    const { model, reasoning, disableReasoning } = routes.get(name)!;
+    const { model, reasoning, disableReasoning, promptCacheKey } = routes.get(name)!;
     // Only the OMP Bun runtime provides this module; local-only Node users never load it.
     const { completeSimple } = await import('@oh-my-pi/pi-ai');
     signal.throwIfAborted();
@@ -109,11 +124,13 @@ export function createStockChain(ctx: ExtensionContext, config: unknown): { chai
     if (!apiKey || (offline && ctx.models.current()?.provider !== model.provider)) throw new Error('Reviewer unavailable');
     let sent = false;
     const result = await completeSimple(model, {
-      systemPrompt: [request.system], messages: [{ role: 'user', content: request.context, timestamp: Date.now() }],
+      systemPrompt: [request.system],
+      messages: messages(request.context, cacheEnabled && (model.api === 'openai-codex-responses' || model.api === 'openai-responses')),
     }, {
       apiKey, signal, toolChoice: 'none', reasoning, disableReasoning, maxTokens: 2048,
       maxHttpAttempts: 1, codexSseMaxAttempts: 1, acceptEmptyResponse: true, loopGuard: { enabled: false },
       oneOff: true, storeResponses: false, statefulResponses: false,
+      cacheRetention, promptCacheKey,
       preferWebsockets: false,
       fetch: async (url, init) => {
         signal.throwIfAborted();
@@ -123,7 +140,11 @@ export function createStockChain(ctx: ExtensionContext, config: unknown): { chai
       },
     });
     signal.throwIfAborted();
+    if (result.usage && (result.usage.input || result.usage.output || result.usage.cacheRead)) {
+      usage.metered++;
+      usage.cacheRead += result.usage.cacheRead ?? 0;
+    }
     return reviewText(result, model);
   });
-  return { chain, timeoutMs: Math.min(timeout ?? 15000, maxReviewMs) };
+  return { chain, timeoutMs: Math.min(timeout ?? 15000, maxReviewMs), usage };
 }

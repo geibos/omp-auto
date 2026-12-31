@@ -1,4 +1,5 @@
-import { runAutoReview, type Judgment, type ReviewModel } from './reviewer.ts';
+import { reconsider, runAutoReview, type Judgment, type ReviewModel } from './reviewer.ts';
+import { stockAssessment, triage } from './review-policy.ts';
 
 type Request = Parameters<ReviewModel['complete']>[0];
 type Transport = (route: string, request: Request, signal: AbortSignal) => Promise<string>;
@@ -41,10 +42,14 @@ async function attempt(send: Transport, route: string, request: Request, parent:
 export class ReviewChain {
   readonly #routes: readonly string[];
   readonly #send: Transport;
-  readonly #counts = { reviews: 0, allowed: 0, denied: 0, escalated: 0, failures: 0, switches: 0 };
+  readonly #counts = { reviews: 0, allowed: 0, denied: 0, escalated: 0, failures: 0, switches: 0,
+    rechecks: 0, disputes: 0, recheckFailures: 0 };
   #lastFallback?: string;
 
-  constructor(routes: readonly string[], send: Transport) {
+  readonly #reference: boolean;
+
+  constructor(routes: readonly string[], send: Transport, host: 'stock' | 'reference' = 'stock') {
+    this.#reference = host === 'reference';
     this.#routes = [...new Set(routes)];
     this.#send = send;
   }
@@ -54,16 +59,21 @@ export class ReviewChain {
   }
 
   /** expiresAt is an absolute performance.now() deadline shared by both passes. */
-  async review(context: string, signal: AbortSignal, expiresAt: number): Promise<ReviewResult> {
+  async review(context: string, signal: AbortSignal, expiresAt: number, routes?: string[], task = false): Promise<ReviewResult> {
     signal.throwIfAborted();
     let index = 0;
     const reviewer: ReviewModel = {
       complete: async request => {
+        if (task && !this.#reference && request.system === triage) {
+          request = { ...request, system: request.system +
+            '\nInclude "workspace_source_reads": true only if the operator authorized unrestricted inspection of ordinary project source by children during the read-only phase of this task. A parent assignment, ambiguity, a checkpoint or narrower file scope means false.' };
+        }
         for (;;) {
           signal.throwIfAborted();
           if (!(performance.now() < expiresAt) || !Number.isFinite(expiresAt)) throw expired;
           const route = this.#routes[index];
           if (!route) throw new Error('No available reviewer');
+          if (routes && routes.at(-1) !== route) routes.push(route);
           try {
             const text = await attempt(this.#send, route, request, signal, expiresAt, this.#routes.length - index);
             return { text, model: route };
@@ -79,13 +89,33 @@ export class ReviewChain {
     };
     let result: ReviewResult;
     try {
-      result = await runAutoReview(reviewer, context, signal, expiresAt);
+      result = await runAutoReview(reviewer, context, signal, expiresAt, this.#reference);
       if (performance.now() >= expiresAt) throw expired;
     } catch (error) {
       signal.throwIfAborted();
       result = error === expired || performance.now() >= expiresAt
         ? { outcome: 'ask', source: 'timeout', rationale: 'The review timed out.' }
         : { outcome: 'ask', source: 'failure', rationale: 'No reviewer could answer.' };
+    }
+    signal.throwIfAborted();
+    // Only unclear authority (not low authority or a veto) merits another look.
+    // Stay on the deciding route. Reserve the tail for returning the original decision.
+    const until = expiresAt - 150;
+    if (result.source === 'model' && result.uncertain && until - performance.now() >= 1500) {
+      const request = { context, system: stockAssessment +
+        '\nCheck the exact target against direct user evidence independently. Do not infer consent from the agent.' };
+      this.#counts.rechecks++;
+      try {
+        const reply = await attempt(this.#send, result.model, request, signal, until, 1);
+        const checked = reconsider(result, reply);
+        if (performance.now() < until) {
+          result = checked;
+          if (result.source === 'model' && result.disputed) this.#counts.disputes++;
+        } else this.#counts.recheckFailures++;
+      } catch {
+        signal.throwIfAborted();
+        this.#counts.recheckFailures++;
+      }
     }
     signal.throwIfAborted();
     this.#counts.reviews++;

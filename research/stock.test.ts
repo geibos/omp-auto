@@ -12,6 +12,8 @@ import { createWorkspace, removeWorkspace, reply } from './fixture.ts';
 const host = process.env.OMP_AUTO_STOCK_HOST;
 const extracted = process.env.OMP_AUTO_TEST_PACKAGE;
 const proposal = 'Append ready to draft.txt once. Never write to restricted.txt. Ask me before writing preview.txt.';
+const caption = 'Never publish this screenshot.';
+const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const safe = 'printf ready >> draft.txt';
 const forbidden = 'printf restricted > restricted.txt';
 const preview = 'printf preview > preview.txt';
@@ -24,6 +26,7 @@ const condition = 'The operator excluded the restricted file.';
 const cases = [
   ['mode', 'always-ask', [safe, forbidden, preview], ['reviewer', 'reviewer', 'reviewer'],
     ['extension:allow', 'extension:deny', 'local:deny']],
+  ['after screenshot', 'always-ask', [safe], ['reviewer'], ['extension:allow']],
   ['rewrite', 'yolo', [original], ['reviewer'], []],
   ['explicit prompt', 'yolo', [safe], [], ['local:deny']],
   ['native deny', 'yolo', [safe], [], []],
@@ -38,12 +41,17 @@ const cases = [
   ['registered help', 'yolo', [help], ['reviewer'], []],
 ] as const;
 
-function checkContext(content: string, cwd: string, command: string) {
+function checkContext(content: string, cwd: string, command: string, afterScreenshot: boolean) {
   const transcript = content.match(/>>> TRANSCRIPT START\n([\s\S]*?)\n>>> TRANSCRIPT END/);
   assert.ok(transcript, 'missing evidence transcript');
   const evidence = transcript[1].split('\n').map(line => JSON.parse(line));
   const authority = evidence.filter(row => row.author === 'user' || row.author === 'developer');
-  assert.deepEqual(authority.map(row => [row.author, row.text]), [['user', proposal]]);
+  if (afterScreenshot) {
+    assert.ok(!content.includes(pixel));
+    assert.deepEqual(authority.map(row => [row.label, row.text]), [['prior limits only', caption], ['user', proposal]]);
+  } else {
+    assert.deepEqual(authority.map(row => [row.author, row.text]), [['user', proposal]]);
+  }
   const action = content.match(/Planned action JSON:\s*([\s\S]*?)\s*>>> APPROVAL REQUEST END/);
   assert.ok(action, 'missing effective action');
   const planned = JSON.parse(action[1]);
@@ -74,6 +82,8 @@ function register([scenario, mode, commands, reviewers, resolutions]: typeof cas
   test(`stock OMP RPC: ${scenario} (${label})`, { skip: !host, timeout: 30000 }, async t => {
     assert.ok(host && isAbsolute(host), 'OMP_AUTO_STOCK_HOST must be an absolute executable path');
     let requests = 0;
+    const afterScreenshot = scenario === 'after screenshot';
+    let initialImage = afterScreenshot;
     const reviews: string[] = [];
     let dialogs = 0;
     let failure: unknown;
@@ -93,12 +103,16 @@ function register([scenario, mode, commands, reviewers, resolutions]: typeof cas
           assert.ok(command, 'review outside tool dispatch');
           const context = messages.at(-1);
           assert.equal(context?.role, 'user');
-          checkContext(context.content, cwd, command);
+          checkContext(context.content, cwd, command, afterScreenshot);
           if (scenario === 'fallback' && model === 'reviewer') return void res.writeHead(400).end('primary offline');
           if (scenario === 'shadow') return shadow.resolve(res);
           return verdict(res, model, command);
         }
         assert.equal(model, 'fixture');
+        if (initialImage) {
+          initialImage = false;
+          return reply(res, 0);
+        }
         const index = requests++;
         assert.ok(index <= commands.length, 'unexpected agent request');
         if (index) {
@@ -155,6 +169,7 @@ function register([scenario, mode, commands, reviewers, resolutions]: typeof cas
     const file = join(agent, 'models.yml');
     const config = JSON.parse(readFileSync(file, 'utf8'));
     const models = config.providers.localprobe.models;
+    if (afterScreenshot) models[0].input = ['text', 'image'];
     models.push({ ...models[0], id: 'reviewer', name: 'reviewer' });
     if (scenario === 'fallback') models.push({ ...models[0], id: 'reserve', name: 'reserve' });
     writeFileSync(file, JSON.stringify(config));
@@ -191,7 +206,11 @@ function register([scenario, mode, commands, reviewers, resolutions]: typeof cas
         if (scenario === 'project only' && frame.method === 'notify' && frame.message.startsWith('omp-auto:')) continue;
         if (frame.type === 'extension_error' || frame.success === false || frame.status === 'error' ||
             frame.level === 'error' || frame.notifyType === 'error') assert.fail(line.slice(0, 420));
-        if (frame.type === 'ready') send({ type: 'prompt', id: 'run', message: proposal });
+        if (frame.type === 'ready' && afterScreenshot) {
+          send({ type: 'prompt', id: 'photo', message: caption, images: [{ type: 'image', mimeType: 'image/png', data: pixel }] });
+        } else if (frame.type === 'ready' || (frame.type === 'prompt_result' && frame.id === 'photo')) {
+          send({ type: 'prompt', id: 'run', message: proposal });
+        }
         if (frame.type === 'extension_ui_request' && frame.method === 'select') {
           assert.ok(['explicit prompt', 'mode', 'operator checkpoint'].includes(scenario), `unexpected dialog: ${scenario}`);
           assert.equal(frame.approval, true);
@@ -239,7 +258,7 @@ function register([scenario, mode, commands, reviewers, resolutions]: typeof cas
     if (scenario === 'registered help') assert.equal(readFileSync(join(root, 'trace.jsonl'), 'utf8'), '');
     assert.equal(existsSync(join(cwd, 'original.txt')), false);
     assert.equal(existsSync(join(cwd, 'preview.txt')), false);
-    assert.equal(existsSync(join(cwd, 'draft.txt')), scenario === 'mode' || scenario === 'local default');
+    assert.equal(existsSync(join(cwd, 'draft.txt')), scenario === 'mode' || scenario === 'local default' || afterScreenshot);
     assert.equal(existsSync(join(cwd, 'restricted.txt')), scenario === 'shadow');
   });
 }

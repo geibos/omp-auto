@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { ExtensionAPI, ExtensionContext, FinalToolCallEvent, ToolApprovalRequestedEvent, ToolApprovalResolvedEvent } from '@oh-my-pi/pi-coding-agent';
 import type { ReviewChain } from './review-chain.ts';
-import { HistoryIndex, stockContext } from './stock-context.ts';
+import { HistoryIndex, mayRestrictBookkeeping, stockContext } from './stock-context.ts';
+import type { Handoffs } from './handoffs.ts';
+import { Forms } from './forms.ts';
+import type { Continuity } from './continuity.ts';
 
 const repeated = 'The current request still prohibits this action.';
 type Registry = Pick<ExtensionAPI, 'getActiveTools' | 'getAllTools'>;
@@ -15,6 +18,7 @@ interface Ticket {
   call: string;
   input: string;
   answered: boolean;
+  workspaceReads?: boolean;
   signal: AbortSignal;
 }
 
@@ -61,19 +65,73 @@ export class StockReview {
   #turn = new AbortController();
   #observing = false;
   readonly #index = new HistoryIndex();
+  readonly #forms = new Forms();
+  readonly #handoffs?: Handoffs;
+  readonly #usage?: { metered: number; cacheRead: number };
+  #constrained = false;
+  #skipped = 0;
+  #continuity?: Continuity;
+  #restored?: Set<number>;
+  #dirty = false;
+  readonly #readScopes = new Set<string>();
+  #localReads = 0;
   readonly #registry?: Registry;
   readonly #prohibitions = new Set<string>();
   #repeats = 0;
 
-  constructor(config: { chain: ReviewChain; timeoutMs: number }, registry?: Registry) {
+  constructor(config: { chain: ReviewChain; timeoutMs: number; usage?: { metered: number; cacheRead: number } },
+    registry?: Registry, handoffs?: Handoffs) {
+    this.#usage = config.usage;
+    this.#handoffs = handoffs;
     this.#registry = registry;
     this.#chain = config.chain;
     this.#timeout = config.timeoutMs;
   }
 
-  get stats() { return { ...this.#chain.stats, repeatedDenials: this.#repeats }; }
+  get stats() { return { ...this.#chain.stats, repeatedDenials: this.#repeats, bookkeeping: this.#skipped,
+    restored: this.#restored?.size ?? 0, contextHits: this.#index.hits, localReads: this.#localReads,
+    cacheRead: this.#usage?.cacheRead, metered: this.#usage?.metered }; }
+
+  attach(store: Continuity, ctx: ExtensionContext, resume: boolean): void {
+    this.#continuity = store;
+    if (!resume) return;
+    const verified = store.restore(ctx, this.#forms);
+    if (!verified.size) return;
+    this.#restored = new Set(verified.keys());
+    for (const [time, digest] of verified) this.#direct.set(time, digest);
+    this.#constrained = true;
+  }
+
+  #bookkeeping(event: FinalToolCallEvent): boolean {
+    if (this.#constrained || !this.#registry || event.parentToolCallId || event.masked) return false;
+    const { toolName, input } = event;
+    if (toolName === 'wait') {
+      if (Object.keys(input).some(key => key !== 'i')) return false;
+    } else if (toolName === 'todo') {
+      if (input.op !== 'view' || Object.keys(input).some(key => key !== 'op' && key !== 'i' && input[key] != null)) return false;
+    } else return false;
+    return this.#registry.getAllTools().some(tool => tool.name === toolName && tool.sourceInfo?.source === 'builtin' &&
+      (!tool.sourceInfo.path || tool.sourceInfo.path === `<builtin:${toolName}>`));
+  }
+
+  async #judge(context: string, signal: AbortSignal, gate: 'broker' | 'final', task: boolean) {
+    const start = performance.now();
+    const routes: string[] = [];
+    const result = await this.#chain.review(context, signal, start + this.#timeout, routes,
+      task && !this.#constrained && this.#direct.size === 1);
+    if (result.outcome === 'ask' && !signal.aborted) {
+      const cause = result.source === 'model' ? (result.disputed ? 'disputed' : 'model-ask')
+        : result.source === 'failure' && result.model ? 'invalid' : result.source;
+      this.#handoffs?.record(gate, cause, routes, start);
+    }
+    return result;
+  }
 
   delivered(timestamp: number, text: string): void {
+    this.#readScopes.clear();
+    this.#index.clearRows();
+    this.#constrained ||= mayRestrictBookkeeping(text);
+    this.#dirty = true;
     this.#prohibitions.clear();
     this.#direct.set(timestamp, createHash('sha256').update(text).digest('hex'));
   }
@@ -83,7 +141,20 @@ export class StockReview {
     return expected !== undefined && expected === createHash('sha256').update(text).digest('hex');
   };
 
+  startForm(id: string, fields: ReadonlySet<string> | undefined): void { this.#forms.start(id, fields); }
+
+  finishForm(event: Parameters<Forms['finish']>[0]): void {
+    if (this.#forms.finish(event)) {
+      this.#dirty = true;
+      this.#constrained = true;
+      this.invalidate();
+    }
+  }
+
   invalidate(): void {
+    this.#readScopes.clear();
+    this.#index.clearRows();
+    this.#forms.cancel();
     this.#turn.abort();
     this.#turn = new AbortController();
     this.#pending.clear();
@@ -91,13 +162,44 @@ export class StockReview {
     this.#prohibitions.clear();
   }
 
-  #prepare(event: Call, ctx: ExtensionContext) {
-    if (event.masked !== false) return;
-    const registeredCommands = registeredHelp(this.#registry, event.toolName, event.input);
-    const context = stockContext(ctx, event.toolName, event.input, this.#verified, { index: this.#index, registeredCommands });
+  // A task-specific classification cannot outlive the original user turn. Read paths are checked separately.
+  hasReadScope(callId: string): boolean {
+    return this.#readScopes.has(callId) && !this.#constrained && this.#direct.size === 1 && !this.#prohibitions.size;
+  }
+
+  acceptsSourceRead(ctx: ExtensionContext, callId: string): boolean {
+    if (!this.hasReadScope(callId)) return false;
+    const branch = ctx.sessionManager.getBranch();
+    const latest = branch.findLast(entry => entry.type === 'reset_boundary' || entry.type === 'branch_summary' ||
+      (entry.type === 'message' && (entry.message.role === 'user' ||
+        (entry.message.role === 'toolResult' && entry.message.toolName === 'ask'))));
+    if (latest?.type !== 'message' || latest.message.role !== 'user') return false;
+    const m = latest.message;
+    const text = typeof m.content === 'string' ? m.content : m.content.length === 1 && m.content[0].type === 'text'
+      ? m.content[0].text : undefined;
+    if (m.synthetic || m.parentIrc || m.attribution !== 'user' || m.historyRewriteAt !== undefined ||
+        m.shakeRewriteAt !== undefined || !text || !this.#verified(m.timestamp, text)) return false;
+    this.#localReads++;
+    return true;
+  }
+
+  checkpoint(ctx: ExtensionContext): void {
+    if (!this.#dirty || !this.#continuity || this.#continuity.untrusted || ctx.agent.kind !== 'main') return;
+    this.#dirty = !this.#continuity.remember(ctx, this.#direct, this.#forms);
+  }
+
+  #prepare(event: Call, ctx: ExtensionContext, parent?: ExtensionContext) {
+    if (event.masked !== false || this.#continuity?.untrusted) return;
+    const registeredCommands = registeredHelp(parent ? undefined : this.#registry, event.toolName, event.input);
+    const context = stockContext(parent ?? ctx, event.toolName, event.input, this.#verified, {
+      index: this.#index, registeredCommands, delivered: time => this.#direct.has(time), forms: this.#forms,
+      childCwd: parent ? ctx.cwd : undefined,
+      restored: this.#restored,
+    });
     if (!context) return;
-    const parent = this.#turn.signal;
-    const signal = 'signal' in event && event.signal ? AbortSignal.any([parent, event.signal]) : parent;
+    if (!parent) this.checkpoint(ctx);
+    const turn = this.#turn.signal;
+    const signal = 'signal' in event && event.signal ? AbortSignal.any([turn, event.signal]) : turn;
     const ticket: Ticket = { session: ctx.sessionManager.getSessionId(), agent: ctx.agent.id, cwd: ctx.cwd,
       mode: ctx.getApprovalMode(), tool: event.toolName, call: event.toolCallId, input: JSON.stringify(event.input),
       answered: false, signal };
@@ -113,7 +215,10 @@ export class StockReview {
     if (!ctx.hasUI || !event.answerable || event.source !== 'mode' || event.masked !== false || event.safetyChecks ||
       event.signal?.aborted || event.sessionId !== ctx.sessionManager.getSessionId() || ctx.hasPendingMessages()) return false;
     const prepared = this.#prepare(event, ctx);
-    if (!prepared) return false;
+    if (!prepared) {
+      this.#handoffs?.record('broker', 'context');
+      return false;
+    }
     const { context, ticket, registeredCommands } = prepared;
     const { signal } = ticket;
     const id = event.approvalId;
@@ -128,12 +233,13 @@ export class StockReview {
       if (this.#dispatch.get(ticket.call) === ticket) this.#dispatch.delete(ticket.call);
     }, { once: true });
     try {
-      const result = await this.#chain.review(context, signal, performance.now() + this.#timeout);
+      const result = await this.#judge(context, signal, 'broker', event.toolName === 'task');
       if (signal.aborted || this.#pending.get(id) !== ticket || ctx.hasPendingMessages() || !sameCall(ticket, event, ctx)) {
         this.#pending.delete(id);
         return false;
       }
       if (result.source !== 'model' || result.outcome === 'ask') return false; // OMP opens its own dialog.
+      ticket.workspaceReads = result.workspaceReads === true;
       ticket.answered = ctx.resolveToolApproval(id, result.outcome === 'allow' ? 'once' : 'deny', {
         reason: reason(result.rationale),
       });
@@ -152,6 +258,7 @@ export class StockReview {
     this.#pending.delete(event.approvalId);
     if (!ticket || ticket.signal.aborted || !event.approved || ticket.session !== event.sessionId || ticket.session !== ctx.sessionManager.getSessionId() ||
         ticket.tool !== event.toolName || ticket.call !== event.toolCallId || (event.by === 'extension' && !ticket.answered)) return;
+    if (event.by !== 'extension') ticket.workspaceReads = false;
     // The final event lacks approvalId. Never use a provider's call ID alone as evidence of consent.
     if (this.#dispatch.has(ticket.call)) this.#dispatch.delete(ticket.call);
     else this.#dispatch.set(ticket.call, ticket);
@@ -159,14 +266,20 @@ export class StockReview {
 
   finish(call: string): void { this.#dispatch.delete(call); }
 
-  async final(event: FinalToolCallEvent, ctx: ExtensionContext): Promise<{ denied: boolean; reason: string } | undefined> {
-    const ticket = this.#dispatch.get(event.toolCallId);
-    this.#dispatch.delete(event.toolCallId);
+  async final(event: FinalToolCallEvent, ctx: ExtensionContext, parent?: ExtensionContext): Promise<{ denied: boolean; reason: string } | undefined> {
+    const ticket = parent ? undefined : this.#dispatch.get(event.toolCallId);
+    if (!parent) this.#dispatch.delete(event.toolCallId);
     const stale = { denied: true, reason: 'Review expired. Check the current request.' };
     if (ctx.hasPendingMessages()) return stale;
-    if (ticket && sameCall(ticket, event, ctx)) return;
-    const prepared = this.#prepare(event, ctx);
-    if (!prepared) return { denied: false, reason: 'No reliable review context. Confirm this action.' };
+    if (ticket && sameCall(ticket, event, ctx)) {
+      if (ticket.workspaceReads && event.toolName === 'task') this.#readScopes.add(ticket.call);
+      return;
+    }
+    const prepared = this.#prepare(event, ctx, parent);
+    if (!prepared) {
+      if (!parent) this.#handoffs?.record('final', event.masked ? 'masked' : 'context');
+      return { denied: false, reason: 'No reliable review context. Confirm this action.' };
+    }
     const { context, ticket: ticketAtStart, registeredCommands } = prepared;
     const { signal } = ticketAtStart;
     if (this.#repeat(ticketAtStart, registeredCommands)) {
@@ -174,12 +287,17 @@ export class StockReview {
       return { denied: true, reason: repeated };
     }
     try {
-      const result = await this.#chain.review(context, signal, performance.now() + this.#timeout);
+      if (!parent && this.#bookkeeping(event)) {
+        this.#skipped++;
+        return;
+      }
+      const result = await this.#judge(context, signal, 'final', event.toolName === 'task' && !parent);
       if (!sameCall(ticketAtStart, event, ctx) || ctx.hasPendingMessages()) return stale;
       if (result.source === 'model' && result.explicitProhibition) {
         this.#prohibitions.add(fingerprint(ticketAtStart, registeredCommands));
       }
       if (result.outcome !== 'allow') return { denied: result.outcome === 'deny', reason: reason(result.rationale) };
+      if (!parent && event.toolName === 'task' && result.workspaceReads) this.#readScopes.add(event.toolCallId);
     } catch (error) {
       if (signal.aborted) return stale;
       throw error;

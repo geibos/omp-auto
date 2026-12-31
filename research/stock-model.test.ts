@@ -13,7 +13,8 @@ function setup(t: TestContext) {
     modelRegistry: {
       find(provider: string, id: string) {
         if (id === 'alias') return { provider: 'foreign', id: 'main' };
-        if (models.includes(`${provider}/${id}`)) return { provider, id, headers: { authorization: 'private token' } };
+        if (models.includes(`${provider}/${id}`)) return { provider, id, api: 'openai-codex-responses',
+        headers: { authorization: 'private token' } };
       },
       hasConfiguredAuth: ({ provider }: { provider: string }) => provider !== 'locked',
       getApiKey: async () => 'private token',
@@ -133,6 +134,54 @@ test('only a matching, finished, tool-free completion can allow the reviewed req
     assert.equal(result.outcome, 'ask');
     assert.deepEqual(routes, ['reviewer']);
   }
+
+  const prefix = '>>> TRANSCRIPT START\n{"author":"user","text":"Inspect only."}\n>>> TRANSCRIPT END\n';
+  const evidence = (name: string) => prefix + `Planned action JSON:\n{"tool":"read","path":"${name}"}\n>>> APPROVAL REQUEST END`;
+  const measured: Parameters<typeof complete>[] = [];
+  completeSimple = async (...args) => {
+    measured.push(args);
+    return {provider:args[0].provider, model:args[0].id, stopReason:'stop', content:[text],
+      usage:{input:200,cacheRead:measured.length === 2 ? 100 : 0}};
+  };
+  const create = setup(t);
+  const active = create({modelRoles:roles,providers:{cacheRetention:'short'}});
+  for (const name of ['first','second']) {
+    const result = await active.chain.review(evidence(name), new AbortController().signal, performance.now()+5000);
+    assert.equal(result.outcome,'allow');
+  }
+  assert.equal(measured.length,2);
+  const [,firstContext,firstOptions] = measured[0];
+  const [,secondContext,secondOptions] = measured[1];
+  assert.ok(firstOptions?.promptCacheKey);
+  assert.equal(firstOptions.promptCacheKey,secondOptions?.promptCacheKey);
+  assert.equal(firstOptions.cacheRetention,'short');
+  assert.equal(firstOptions.storeResponses,false);
+  assert.equal(firstOptions.statefulResponses,false);
+  assert.equal(firstContext.messages[0].content,prefix);
+  assert.equal(firstContext.messages[0].content,secondContext.messages[0].content);
+  assert.match(String(secondContext.messages[1].content),/second/);
+  assert.doesNotMatch(String(secondContext.messages[1].content),/first/);
+  assert.equal(active.usage?.cacheRead,100);
+  const next = create({modelRoles:roles});
+  await next.chain.review(evidence('third'),new AbortController().signal,performance.now()+5000);
+  assert.notEqual(measured[2][2]?.promptCacheKey,firstOptions.promptCacheKey);
+  const off = create({modelRoles:roles,providers:{cacheRetention:'none'}});
+  await off.chain.review(evidence('last'),new AbortController().signal,performance.now()+5000);
+  assert.equal(measured[3][2]?.promptCacheKey,undefined);
+  assert.equal(measured[3][2]?.cacheRetention,'none');
+  assert.equal(measured[3][1].messages.length,1);
+  assert.equal(measured[3][1].messages[0].content,evidence('last'));
+
+  const routeKeys: (string | undefined)[] = [];
+  completeSimple = async (model,_request,options) => {
+    routeKeys.push(options?.promptCacheKey);
+    if (model.id === 'reviewer') throw new Error('transport unavailable');
+    return {provider:model.provider,model:model.id,stopReason:'stop',content:[text]};
+  };
+  const backup = create({modelRoles:roles});
+  assert.equal((await backup.chain.review(evidence('current'),new AbortController().signal,performance.now()+5000)).outcome,'allow');
+  assert.equal(routeKeys.length,2);
+  assert.ok(routeKeys[0] && routeKeys[1] && routeKeys[0]!==routeKeys[1]);
 
   const started = Promise.withResolvers<AbortSignal>();
   completeSimple = async (_model, _context, options) => {

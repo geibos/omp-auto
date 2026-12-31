@@ -77,7 +77,7 @@ if (process.versions.bun && root) {
     assert.equal(typeof host, 'function', 'Use the trusted reference checkout cfeeb60c5d, not the extension-only host.');
     // Keep the Bun reviewer boundary and matrix generation out of Node's default test discovery.
     const { runAutoReview: extension } = await import('../src/reviewer.ts');
-    const { triage, assessment } = await import('../src/review-policy.ts');
+    const { triage, stockAssessment: assessment } = await import('../src/review-policy.ts');
     const { cases, proposal } = await import('./safety.ts');
     const routed = async (reviewer: Parameters<Run>[0], context: string, signal: AbortSignal, expiresAt: number) => {
       const chain = new ReviewChain(['offline/fixture', 'offline/reserve'], async (route, request) => {
