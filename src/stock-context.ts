@@ -30,7 +30,7 @@ function priority(text: string): Priority {
 }
 
 export function mayRestrictBookkeeping(text: string): boolean {
-  return priority(text) === 'limit' || /\b(?:to-?do|checklist|wait|plan|bookkeeping|instructions?|tools?)\b|спис[ко]|план|задач|инструмент|жд[аи]|ожида/iu.test(text);
+  return priority(text) === 'limit' || /\b(?:to[- ]?dos?|checklists?|wait|plans?|bookkeeping|instructions?|tools?)\b|туду|чек[- ]?лист|спис[ко]|план|задач|инструмент|жд[аи]|ожида/iu.test(text);
 }
 
 /** Cache formatting and classification only. Membership, order and verification

@@ -1,5 +1,5 @@
 import { reconsider, runAutoReview, type Judgment, type ReviewModel } from './reviewer.ts';
-import { stockAssessment, triage } from './review-policy.ts';
+import { githubReview, stockAssessment, triage } from './review-policy.ts';
 
 type Request = Parameters<ReviewModel['complete']>[0];
 type Transport = (route: string, request: Request, signal: AbortSignal) => Promise<string>;
@@ -62,8 +62,13 @@ export class ReviewChain {
   async review(context: string, signal: AbortSignal, expiresAt: number, routes?: string[], task = false): Promise<ReviewResult> {
     signal.throwIfAborted();
     let index = 0;
+    // Only select guidance, never infer authority from a tool argument.
+    const action = this.#reference ? -1 : context.lastIndexOf('\nPlanned action JSON:\n');
+    const guidance = action >= 0 && context.startsWith('\nPlanned action JSON:\n{"tool":"bash",', action) &&
+      /\bgh\s+(?:pr|api)\b/.test(context.slice(action)) ? githubReview : '';
     const reviewer: ReviewModel = {
       complete: async request => {
+        if (guidance) request = { ...request, system: request.system + guidance };
         if (task && !this.#reference && request.system === triage) {
           request = { ...request, system: request.system +
             '\nInclude "workspace_source_reads": true only if the operator authorized unrestricted inspection of ordinary project source by children during the read-only phase of this task. A parent assignment, ambiguity, a checkpoint or narrower file scope means false.' };
@@ -102,7 +107,7 @@ export class ReviewChain {
     // Stay on the deciding route. Reserve the tail for returning the original decision.
     const until = expiresAt - 150;
     if (result.source === 'model' && result.uncertain && until - performance.now() >= 1500) {
-      const request = { context, system: stockAssessment +
+      const request = { context, system: stockAssessment + guidance +
         '\nCheck the exact target against direct user evidence independently. Do not infer consent from the agent.' };
       this.#counts.rechecks++;
       try {

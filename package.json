@@ -1,6 +1,6 @@
 {
   "name": "omp-auto",
-  "version": "3.3.0",
+  "version": "3.3.1",
   "description": "One-time tool approvals for Oh My Pi (OMP). Local safety checks by default, optional AI review and auto-approval.",
   "author": "Evgeniy Kramsakov",
   "license": "MIT",

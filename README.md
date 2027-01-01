@@ -16,7 +16,7 @@ omp plugin install omp-auto
 omp plugin list
 ```
 
-Look for `omp-auto@3.3.0` for the setup below. If you still use 2.0.0, model review requires its separate host.
+Look for `omp-auto@3.3.1` for the setup below. If you still use 2.0.0, model review requires its separate host.
 
 Or use the OMP marketplace instead:
 
@@ -66,7 +66,9 @@ Use the normal OMP modes, **not** `--approval-mode auto-review`. Unset the old f
 - During a child's read-only phase, an ordinary local source read can skip another model call only if the reviewer explicitly confirmed workspace-wide source inspection for this task. The shortcut ends at any non-read proposal or compaction. File identity, session, directory, operator text and built-in tool provenance are checked again. Links, sensitive names, remote paths and narrower scopes keep review. The per-turn cache stores formatted operator rows, not decisions.
 - User instructions and the action each have a 12,000-character budget. Recent instructions take priority alongside earlier constraints. Instructions before a gap cannot authorize an action. When necessary context is missing, a person must decide. A registered MCP name helps distinguish local CLI help from running an operation; it never grants permission.
 - After restarting an interactive session, send a fresh instruction. The reviewer can verify earlier messages against private fingerprints in the operator profile and recover restrictions, not permission. It never trusts a summary as your answer. When history is long, it packs earlier constraints in order without clipping unfamiliar instructions.
-- `/omp-auto` shows handoff counts and the last cause, model route and elapsed time. The session journal records `omp-auto:handoff` without tool arguments or model replies. A handoff is not proof of a click. Only built-in `wait` and read-only `todo view` can skip review in an unrestricted main session. Task changes, custom tools and calls with potential user restrictions keep review.
+- `/omp-auto` shows handoff counts and the last cause, model route and elapsed time. The session journal records `omp-auto:handoff` without tool arguments or model replies. A handoff is not proof of a click.
+- In an unrestricted main session, built-in `wait`, `todo view` and native `todo` progress (`init` without open tasks, `append`, `start`, `done`) can skip model review. Deletion, external updates and possible user restrictions still go to review. A new request cancels stale dispatch instead of asking again.
+- Asking for PR status requests a lookup, not permission to comment or merge. The reviewer checks the whole command, including chained actions and restrictions on network access.
 - An identical retry after an explicit prohibition can be stopped without a second review. New input (even the same text), session changes and the end of the run invalidate these stops. The extension never remembers an approval for reuse.
 - A short risk check precedes full assessment. If high risk is denied solely because authority is unknown, the same model may reassess once within the remaining deadline. A conflict asks a person, never allows automatically. Prohibitions, confirmation requests, injection, critical risk and low authorization are final.
 - Review follows the operator's `providers.cacheRetention` setting. Set it to `none` to disable cache affinity. Supported providers can reuse a prompt prefix within a session and reviewer route. The full action is sent every time. `/omp-auto` reports provider cache reads in tokens when available; local row reuse is a separate counter.

@@ -7,7 +7,42 @@ import { Forms } from './forms.ts';
 import type { Continuity } from './continuity.ts';
 
 const repeated = 'The current request still prohibits this action.';
-type Registry = Pick<ExtensionAPI, 'getActiveTools' | 'getAllTools'>;
+type Registry = Pick<ExtensionAPI, 'getActiveTools' | 'getAllTools'> & Partial<Pick<ExtensionAPI, 'pi'>>;
+
+function items(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'string' && item.trim());
+}
+
+function progressInput(input: Record<string, unknown>): boolean {
+  if (input.phase != null && typeof input.phase !== 'string' || input.i != null && typeof input.i !== 'string') return false;
+  if (Object.keys(input).some(key => !['i','op','items','list','task','phase'].includes(key) && input[key] != null)) return false;
+  const flat = input.list == null || Array.isArray(input.list) && input.list.length === 0;
+  const targeted = typeof input.task === 'string' ? !!input.task.trim() : items(input.task);
+  switch (input.op) {
+    case 'start':
+      return flat && input.items == null && targeted && (!Array.isArray(input.task) || input.task.length === 1);
+    case 'done':
+      if (!flat) return false;
+      if (input.task != null) return targeted && input.items == null;
+      return input.items == null ? typeof input.phase === 'string' && !!input.phase.trim() : items(input.items);
+    case 'append':
+      return flat && input.task == null && items(input.items);
+    case 'init':
+      if (input.task != null) return false;
+      if (flat) return items(input.items);
+      return input.items == null && Array.isArray(input.list) && input.list.length > 0 && input.list.every(row =>
+        row && typeof row.phase === 'string' && items(row.items) && Object.keys(row).every(k => k === 'phase' || k === 'items'));
+    default: return false;
+  }
+}
+
+// Guard treats native todo as local. OMP also supports session-specific external backends.
+async function nativeTodo(ctx: ExtensionContext): Promise<boolean> {
+  const { findScopedSettings } = await import('@oh-my-pi/pi-coding-agent/config/settings');
+  const { cfgTodoBackend } = await import('@oh-my-pi/pi-coding-agent/tools/settings');
+  const settings = findScopedSettings(ctx.cwd);
+  return settings?.getCwd() === ctx.cwd && cfgTodoBackend.get(settings) === 'native';
+}
 
 interface Ticket {
   session: string;
@@ -76,11 +111,14 @@ export class StockReview {
   readonly #readScopes = new Set<string>();
   #localReads = 0;
   readonly #registry?: Registry;
+  readonly #nativeTodo: typeof nativeTodo;
+  readonly #updating = new Set<string>();
   readonly #prohibitions = new Set<string>();
   #repeats = 0;
 
-  constructor(config: { chain: ReviewChain; timeoutMs: number; usage?: { metered: number; cacheRead: number } },
-    registry?: Registry, handoffs?: Handoffs) {
+  constructor(config: { chain: ReviewChain; timeoutMs: number; usage?: { metered: number; cacheRead: number };
+    nativeTodo?: typeof nativeTodo }, registry?: Registry, handoffs?: Handoffs) {
+    this.#nativeTodo = config.nativeTodo ?? nativeTodo;
     this.#usage = config.usage;
     this.#handoffs = handoffs;
     this.#registry = registry;
@@ -102,16 +140,25 @@ export class StockReview {
     this.#constrained = true;
   }
 
-  #bookkeeping(event: FinalToolCallEvent): boolean {
+  async #bookkeeping(event: FinalToolCallEvent, ctx: ExtensionContext): Promise<boolean> {
     if (this.#constrained || !this.#registry || event.parentToolCallId || event.masked) return false;
     const { toolName, input } = event;
-    if (toolName === 'wait') {
-      if (Object.keys(input).some(key => key !== 'i')) return false;
-    } else if (toolName === 'todo') {
-      if (input.op !== 'view' || Object.keys(input).some(key => key !== 'op' && key !== 'i' && input[key] != null)) return false;
-    } else return false;
-    return this.#registry.getAllTools().some(tool => tool.name === toolName && tool.sourceInfo?.source === 'builtin' &&
-      (!tool.sourceInfo.path || tool.sourceInfo.path === `<builtin:${toolName}>`));
+    if (toolName !== 'wait' && toolName !== 'todo') return false;
+    const tool = this.#registry.getAllTools().find(tool => tool.name === toolName);
+    if (tool?.sourceInfo?.source !== 'builtin' || (tool.sourceInfo.path && tool.sourceInfo.path !== `<builtin:${toolName}>`)) return false;
+    if (toolName === 'wait') return Object.keys(input).every(key => key === 'i');
+    if (input.op === 'view') return Object.keys(input).every(key => key === 'op' || key === 'i' || input[key] == null);
+    if (!progressInput(input)) return false;
+    try {
+      if (!await this.#nativeTodo(ctx)) return false;
+      if (input.op !== 'init') return true;
+      if (this.#updating.size !== 1) return false;
+      const phases = this.#registry.pi?.getLatestTodoPhasesFromEntries(ctx.sessionManager.getBranch());
+      return !!phases && phases.every(phase => phase.tasks.every(task =>
+        task.status === 'completed' || task.status === 'abandoned'));
+    } catch {
+      return false; // Missing or incompatible host APIs require review.
+    }
   }
 
   async #judge(context: string, signal: AbortSignal, gate: 'broker' | 'final', task: boolean) {
@@ -264,13 +311,18 @@ export class StockReview {
     else this.#dispatch.set(ticket.call, ticket);
   }
 
-  finish(call: string): void { this.#dispatch.delete(call); }
+  finish(call: string): void {
+    this.#dispatch.delete(call);
+    this.#updating.delete(call);
+  }
 
   async final(event: FinalToolCallEvent, ctx: ExtensionContext, parent?: ExtensionContext): Promise<{ denied: boolean; reason: string } | undefined> {
     const ticket = parent ? undefined : this.#dispatch.get(event.toolCallId);
     if (!parent) this.#dispatch.delete(event.toolCallId);
     const stale = { denied: true, reason: 'Review expired. Check the current request.' };
     if (ctx.hasPendingMessages()) return stale;
+    // TodoTool waits for previous calls only after final review. The saved list may still be empty.
+    if (!parent && event.toolName === 'todo' && event.input.op !== 'view') this.#updating.add(event.toolCallId);
     if (ticket && sameCall(ticket, event, ctx)) {
       if (ticket.workspaceReads && event.toolName === 'task') this.#readScopes.add(ticket.call);
       return;
@@ -287,9 +339,13 @@ export class StockReview {
       return { denied: true, reason: repeated };
     }
     try {
-      if (!parent && this.#bookkeeping(event)) {
-        this.#skipped++;
-        return;
+      if (!parent && (event.toolName === 'todo' || event.toolName === 'wait')) {
+        const local = await this.#bookkeeping(event, ctx);
+        if (!sameCall(ticketAtStart, event, ctx) || ctx.hasPendingMessages()) return stale;
+        if (local) {
+          this.#skipped++;
+          return;
+        }
       }
       const result = await this.#judge(context, signal, 'final', event.toolName === 'task' && !parent);
       if (!sameCall(ticketAtStart, event, ctx) || ctx.hasPendingMessages()) return stale;

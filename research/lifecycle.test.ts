@@ -9,8 +9,9 @@ function gate(capabilities: object = {}) {
   const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<{ block?: boolean } | undefined>>();
   const response = Promise.withResolvers<string>();
   let notice = '';
-  const ctx = { agent: { kind: 'main' }, cwd: '/workspace', hasUI: true, hasPendingMessages: () => false,
-    sessionManager: { getSessionId: () => 'one' },
+  const ctx = { agent: { kind: 'main', id: 'main' }, cwd: '/workspace', hasUI: true, hasPendingMessages: () => false,
+    getApprovalMode: () => 'always-ask',
+    sessionManager: { getSessionId: () => 'one', getBranch: (): object[] => [] },
     ui: { approve: () => response.promise, notify(message: string) { notice = message; }, setStatus() {} } };
   type Command = { handler(args: string, context: typeof ctx): Promise<void> };
   const commands = new Map<string, Command>();
@@ -155,6 +156,51 @@ for (const boundary of ['session_switch', 'session_tree', 'session_branch', 'ses
     assert.equal((await pending)?.block, true);
   });
 }
+
+test('stock: steering between approval and dispatch expires old work without a second prompt', async () => {
+  const { ctx, emit, response } = gate({ supportsFinalToolCall:true, pi:{settings:{
+    grantAuthority:()=>({getGlobalSettings:()=>({ompAuto:{mode:'auto'}})}),
+  }}});
+  let prompts = 0;
+  ctx.ui.approve = () => { prompts++; return response.promise; };
+  response.resolve('once');
+  await emit('session_start',{type:'session_start'});
+  const text = 'What is the PR status?';
+  await emit('input',{source:'interactive',text});
+  const message = {role:'user',attribution:'user',content:text,timestamp:1};
+  ctx.sessionManager.getBranch = () => [{type:'message',message}];
+  await emit('message_start',{message});
+  const approval = {sessionId:'one',approvalId:'pr',toolName:'bash',toolCallId:'bash',input:{command:'gh pr view 12'},
+    source:'mode',answerable:true,masked:false,safetyChecks:false};
+  await emit('tool_approval_requested',approval);
+  await emit('input',{source:'interactive',text:'Stop.'});
+  await emit('tool_approval_resolved',{...approval,approved:true,by:'local'});
+  ctx.hasPendingMessages = () => true;
+  await emit('message_start',{message:{...message,synthetic:true}});
+  for(const [name,input] of [['bash',{command:'gh pr view 12'}],['todo',{op:'init',items:['Review']}]] as const) {
+    const result = await emit('tool_call_final',{toolName:name,toolCallId:name,input,masked:false});
+    assert.equal(result?.block,true);
+  }
+  assert.equal(prompts,0);
+  ctx.hasPendingMessages = () => false;
+  ctx.sessionManager.getBranch = () => [];
+  await emit('message_start',{message:{role:'user',attribution:'user',content:'Stop.',timestamp:2}});
+  await emit('tool_call_final',{toolName:'read',toolCallId:'next',input:{path:'a'},masked:false});
+  assert.equal(prompts,1,'missing evidence in the new turn must still ask');
+});
+
+test('superseding an unverified turn also stops late approvals without another question', async () => {
+  const {ctx,emit}=gate({supportsFinalToolCall:true,pi:{settings:{
+    grantAuthority:()=>({getGlobalSettings:()=>({ompAuto:{mode:'auto'}})}),
+  }}});
+  ctx.ui.approve=()=>assert.fail('unexpected second dialog');
+  await emit('session_start',{type:'session_start'});
+  await emit('message_start',{message:{role:'user',content:'Expanded template',timestamp:1}});
+  const event={toolName:'bash',toolCallId:'previous',input:{command:'gh pr list'},masked:false};
+  await emit('tool_approval_resolved',{...event,sessionId:'one',approvalId:'old',by:'extension',approved:true});
+  await emit('input',{source:'rpc',text:'Change direction.'});
+  assert.equal((await emit('tool_call_final',event))?.block,true);
+});
 
 test('status and an already queued follow-up do not cancel the current choice', async () => {
   const { call, ctx, emit, response } = gate();

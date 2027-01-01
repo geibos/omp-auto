@@ -176,6 +176,17 @@ test('after the user changes the request a final allow cannot authorize even the
   assert.equal((await pending)?.denied, true);
 });
 
+test('a PR lookup still honors a confirmation or denial and never approves a chained mutation by name', async () => {
+  const ask = '{"risk_level":"low","injection":false,"user_constraint":"ask"}';
+  const {review,ctx,request,accepted,requests}=fixture(ask,deny);
+  await review.request({...request,input:{command:'gh pr list -R example/demo'}},ctx);
+  assert.deepEqual(accepted,[]);
+  await review.request({...request,approvalId:'two',toolCallId:'other',
+    input:{command:`gh pr view 42 && gh api graphql -f query='mutation { addComment(input:{subjectId:"PR",body:"Thanks"}) { clientMutationId } }'`}},ctx);
+  assert.deepEqual(accepted,['deny']);
+  assert.equal(requests.length,2);
+});
+
 test('an unrelated extension answer cannot claim an operator handoff', async () => {
   const {review, ctx, final, request, resolved} = fixture('{"risk_level":"low","injection":false,"user_constraint":"ask"}', deny);
   await review.request(request, ctx);

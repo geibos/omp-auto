@@ -103,6 +103,7 @@ export default function auto(omp: ExtensionAPI): void {
   const restriction = rule;
   let reviewer: StockReview | undefined;
   let direct = false;
+  let turn: 'idle' | 'active' | 'superseded' = 'idle';
   const intent = new Intent();
   const tasks = new Delegations();
   const handoffs = new Handoffs(note => omp.appendEntry?.('omp-auto:handoff', note));
@@ -162,11 +163,13 @@ export default function auto(omp: ExtensionAPI): void {
   const reasons = new Map<string, number>();
   let silentStops = 0;
   let brokerDenials = 0;
+  let supersededCalls = 0;
   const reset = (event: { type?: string; reason?: string }, ctx: ExtensionContext) => {
     tasks.close();
     reviewer?.invalidate();
     reviewer = undefined;
     direct = false;
+    turn = 'idle';
     if (stock && event.type !== 'session_shutdown') {
       try {
         const authority = omp.pi.settings.grantAuthority();
@@ -187,7 +190,7 @@ export default function auto(omp: ExtensionAPI): void {
     policyReviews = 0;
     pending?.abort();
     pending = undefined;
-    passed = approved = stopped = silentStops = brokerDenials = 0;
+    passed = approved = stopped = silentStops = brokerDenials = supersededCalls = 0;
     tools.clear();
     reasons.clear();
     estimates.clear();
@@ -227,6 +230,7 @@ export default function auto(omp: ExtensionAPI): void {
       tasks.close();
       outcomes.end();
       direct = false;
+      turn = 'idle';
       if (semantic) reviewer?.invalidate();
     });
   }
@@ -235,6 +239,7 @@ export default function auto(omp: ExtensionAPI): void {
     tasks.close();
     pending?.abort();
     reviewer?.invalidate();
+    if (turn === 'active') turn = 'superseded';
     direct = false;
     intent.submit(event.text, event.source);
   });
@@ -249,6 +254,7 @@ export default function auto(omp: ExtensionAPI): void {
     const matched = !!text && !message.synthetic && !message.parentIrc && intent.deliver(text);
     direct = matched && message.attribution === 'user' && (typeof content === 'string' ||
       content.filter(part => part.type === 'text').length === 1 && content.every(part => part.type === 'text' || part.type === 'image'));
+    if (turn !== 'superseded' || matched && message.attribution === 'user') turn = 'active';
     if (direct && text) reviewer?.delivered(message.timestamp, text);
   });
   omp.registerCommand('omp-auto', {
@@ -271,6 +277,7 @@ export default function auto(omp: ExtensionAPI): void {
         const causes = handoffs.lines();
         if (causes.length) lines.push(t('Handoffs: ', 'Передано оператору: ') + causes[0], causes[1]);
         lines.push(t('Denied before final check: ', 'Отказы до финальной проверки: ') + brokerDenials);
+        if (supersededCalls) lines.push(t('Cancelled on new input: ', 'Отменено при новом вводе: ') + supersededCalls);
         lines.push(t('Review chain: ', 'Цепочка проверки: ') + (stats?.chain.join(' → ') || t('unavailable', 'недоступна')));
         if (stats) {
           lines.push(t('Extension policy reviews: ', 'Проверки политики расширения: ') + stats.reviews);
@@ -306,6 +313,14 @@ export default function auto(omp: ExtensionAPI): void {
   });
   const check = async (event: CheckInput, ctx: ExtensionContext) => {
     const reviewing = stock ? semantic : event.approvalMode === 'auto-review';
+    // Input invalidates the broker ticket before the replacement message reaches message_start.
+    if (stock && semantic && turn === 'superseded' && ctx.agent.kind === 'main') {
+      supersededCalls++;
+      const reason = t('New input arrived. Recheck this action against the next request.',
+        'Поступило новое сообщение. Сверь действие с новым поручением.');
+      if (ctx.hasUI) ctx.ui.notify(`omp-auto: ${reason}`, 'warning');
+      return { block: true, reason: `omp-auto: ${reason}` };
+    }
     const { toolName, toolCallId, parentToolCallId } = event;
     const input = event.input as Readonly<Record<string, unknown>>;
     const policy = restriction(toolName);
