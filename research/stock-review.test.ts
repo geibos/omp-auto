@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ExtensionContext, FinalToolCallEvent, ToolApprovalRequestedEvent, ToolApprovalResolvedEvent } from '@oh-my-pi/pi-coding-agent';
+import type { ExtensionAPI, ExtensionContext, FinalToolCallEvent, ToolApprovalRequestedEvent, ToolApprovalResolvedEvent } from '@oh-my-pi/pi-coding-agent';
 import { ReviewChain } from '../src/review-chain.ts';
+import { Handoffs } from '../src/handoffs.ts';
 import { registeredHelp, StockReview } from '../src/stock-review.ts';
 
 const allow = '{"risk_level":"low","injection":false,"user_constraint":"none"}';
@@ -25,7 +26,7 @@ function fixture(...answers: (string | Promise<string>)[]) {
   const request = {sessionId: 'session', approvalId: 'one', toolCallId: 'call', toolName: 'bash',
     input: { command: 'git status' }, masked: false, source: 'mode', answerable: true, safetyChecks: false,
     approvalMode: 'always-ask'} as ToolApprovalRequestedEvent;
-  const final = { type: 'tool_call_final', toolCallId: 'call', toolName: 'bash', masked: false,
+  const final = { type: 'tool_call_final', approvalId: 'one', toolCallId: 'call', toolName: 'bash', masked: false,
     input: {command: 'git status'} } as FinalToolCallEvent;
   const resolved = { ...request, type: 'tool_approval_resolved', approved: true, by: 'extension' } as ToolApprovalResolvedEvent;
   const review = new StockReview({ chain, timeoutMs: 1000 });
@@ -139,6 +140,64 @@ for (const change of ['directory', 'input', 'session', 'cancel', 'queue', 'turn'
     assert.deepEqual(accepted, []);
   });
 }
+
+test('a later explicit prohibition takes precedence over an unused approval for the same action',async()=>{
+  const {review,ctx,request,resolved,final,requests}=fixture(allow,deny);
+  await review.request(request,ctx);
+  review.resolved(resolved,ctx);
+  assert.ok(await review.request({...request,approvalId:'another',toolCallId:'other'},ctx));
+  assert.equal((await review.final(final,ctx))?.denied,true);
+  assert.equal(requests.length,2);
+});
+
+test('parallel resolutions sharing a provider ID match only their own final input, once', async () => {
+  const {review, ctx, request, final, resolved, requests} = fixture(allow, allow, deny);
+  const other = { ...request, approvalId:'two', input:{command:'git diff'} };
+  await Promise.all([review.request(request,ctx),review.request(other,ctx)]);
+  review.resolved({...resolved,approvalId:'two'},ctx);
+  review.resolved(resolved,ctx);
+  assert.equal(await review.final(final,ctx),undefined);
+  review.finish(final.toolCallId);
+  const second = {...final,approvalId:'two',input:other.input} as FinalToolCallEvent;
+  assert.equal(await review.final(second,ctx),undefined);
+  assert.equal(requests.length,2);
+  assert.ok((await review.final(second,ctx))?.denied);
+});
+
+for (const approvalId of ['different', undefined]) test(`a ${approvalId ?? 'missing'} final ID cannot inherit consent`, async () => {
+  const {review, ctx, request, final, resolved} = fixture(allow,deny);
+  await review.request(request,ctx);
+  review.resolved(resolved,ctx);
+  const changed = {...final,approvalId};
+  assert.ok((await review.final(changed,ctx))?.denied);
+});
+
+test('pre-19.9.2 hosts still consume one unambiguous verified dispatch', async () => {
+  const {ctx,request,final,resolved}=fixture();
+  const answers=[allow,deny];
+  const review=new StockReview({timeoutMs:1000,chain:new ReviewChain(['local'],async()=>answers.shift()!)},
+    {pi:{VERSION:'19.9.0'}} as unknown as ExtensionAPI);
+  review.delivered(1,'Inspect the failing test');
+  await review.request(request,ctx);
+  review.resolved(resolved,ctx);
+  const legacy={...final,approvalId:undefined};
+  assert.equal(await review.final(legacy,ctx),undefined);
+  assert.ok((await review.final(legacy,ctx))?.denied);
+});
+
+test('size handoffs distinguish an oversized action from unverified input without recording content',async()=>{
+  const {ctx,final}=fixture();
+  const notes:object[]=[];
+  const review=new StockReview({timeoutMs:1000,chain:new ReviewChain([],async()=>assert.fail())},
+    undefined,new Handoffs(note=>notes.push(note)));
+  review.delivered(1,'Inspect the failing test');
+  await review.final({...final,input:{command:'private-action'.repeat(1100)}},ctx);
+  await review.final({...final,input:{command:'token=private-action'}},ctx);
+  const child={...ctx,agent:{...ctx.agent,id:'child'}};
+  await review.final({...final,input:{command:'private-action'.repeat(1100)}},child,ctx);
+  assert.deepEqual(notes.map(n=>'cause' in n && n.cause),['overflow','context','overflow']);
+  assert.doesNotMatch(JSON.stringify(notes),/private-action/);
+});
 
 test('one matching final dispatch consumes a successful resolution; the next needs a new review', async () => {
   const {accepted, ctx, request, final, resolved, review} = fixture(allow, deny);

@@ -4,6 +4,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFi
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { ExtensionContext, SessionEntry } from '@oh-my-pi/pi-coding-agent';
 import type { Forms } from './forms.ts';
+import { maximumLimits } from './stock-context.ts';
 
 // Two branch offsets and a single digest. No messages, action arguments or verdicts on disk.
 const receiptSize = 40;
@@ -42,7 +43,7 @@ function projection(ctx: ExtensionContext, branch: SessionEntry[], start: number
       if (part.type !== 'text' || text !== undefined) return;
       text = part.text;
     }
-    if (!text?.trim() || text.length > 12000 || direct.size >= 1024) return;
+    if (!text?.trim() || text.length > maximumLimits.userChars || direct.size >= 1024) return;
     const digest = sha(text);
     seen.add(m.timestamp);
     direct.set(m.timestamp, digest);

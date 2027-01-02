@@ -3,7 +3,7 @@
   "owner": { "name": "Evgeniy Kramsakov" },
   "plugins": [{
     "name": "omp-auto",
-    "version": "3.3.1",
+    "version": "3.4.0",
     "description": "One-time tool approvals for Oh My Pi (OMP). Local safety checks by default, optional AI review and auto-approval.",
     "keywords": ["omp", "oh-my-pi", "omp-plugin", "omp-extension", "approval", "auto-approval", "auto-approve", "tool-calls", "ai-safety"],
     "source": "./",

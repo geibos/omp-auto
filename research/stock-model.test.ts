@@ -6,7 +6,7 @@ import type { completeSimple as complete } from '@oh-my-pi/pi-ai';
 import type { ExtensionContext } from '@oh-my-pi/pi-coding-agent';
 import { createStockChain } from '../src/stock-model.ts';
 
-function setup(t: TestContext) {
+function setup(t: TestContext, windows: Record<string, number | null> = {}) {
   const models = ['local/main', 'local/reviewer', 'local/reserve', 'local/org/tag:8b', 'foreign/main', 'locked/main'];
   const ctx = {
     models: { current: () => ({ provider: 'local', id: 'main' }) },
@@ -14,7 +14,7 @@ function setup(t: TestContext) {
       find(provider: string, id: string) {
         if (id === 'alias') return { provider: 'foreign', id: 'main' };
         if (models.includes(`${provider}/${id}`)) return { provider, id, api: 'openai-codex-responses',
-        headers: { authorization: 'private token' } };
+        contextWindow: windows[id], headers: { authorization: 'private token' } };
       },
       hasConfiguredAuth: ({ provider }: { provider: string }) => provider !== 'locked',
       getApiKey: async () => 'private token',
@@ -34,6 +34,22 @@ test('no project, active model, or catalog-based reviewer without an operator ro
   const result = await chain.review('private evidence', new AbortController().signal, performance.now() + timeoutMs);
   assert.equal(result.outcome, 'ask');
   assert.deepEqual(create({ modelRoles: { tiny: 'local/org/tag:8b' } }).chain.stats.chain, ['local/org/tag:8b']);
+});
+
+test('personal caps scale down for the smallest usable fallback and never grow on an unknown window', t => {
+  const context = {userChars:240000,actionChars:80000,evidenceChars:40000};
+  const config = {modelRoles:roles,ompAuto:{context}};
+  const create = setup(t,{reviewer:200000,reserve:50000});
+  assert.deepEqual(create(config).limits,{userChars:120000,actionChars:40000,evidenceChars:20000});
+  assert.deepEqual(create({...config,retry:retry([])}).limits,context);
+  assert.deepEqual(setup(t,{reviewer:200000})(config).limits,{userChars:12000,actionChars:12000,evidenceChars:4000});
+  assert.deepEqual(setup(t,{reviewer:200000,reserve:null})(config).limits,
+    {userChars:12000,actionChars:12000,evidenceChars:4000});
+  assert.deepEqual(create({modelRoles:roles,retry:retry([]),'ompAuto.context.userChars':75000}).limits,
+    {userChars:75000,actionChars:12000,evidenceChars:4000});
+  for(const userChars of [-1,0,240001,1.5,'9999',NaN]) {
+    assert.throws(()=>create({ompAuto:{context:{userChars}}}),/Invalid operator/);
+  }
 });
 
 test('empty fallback list vetoes append; explicit fallbacks do not grow extra routes', t => {
@@ -134,6 +150,12 @@ test('only a matching, finished, tool-free completion can allow the reviewed req
     assert.equal(result.outcome, 'ask');
     assert.deepEqual(routes, ['reviewer']);
   }
+
+  completeSimple = async model => ({provider:'local',model:model.id,stopReason:'error',content:[],
+    errorRequiresCompaction:true});
+  const overflow = await setup(t)({modelRoles:roles}).chain.review('dense text',new AbortController().signal,performance.now()+5000);
+  assert.equal(overflow.outcome,'ask');
+  assert.ok('overflow' in overflow && overflow.overflow);
 
   const prefix = '>>> TRANSCRIPT START\n{"author":"user","text":"Inspect only."}\n>>> TRANSCRIPT END\n';
   const evidence = (name: string) => prefix + `Planned action JSON:\n{"tool":"read","path":"${name}"}\n>>> APPROVAL REQUEST END`;

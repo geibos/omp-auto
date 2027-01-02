@@ -4,9 +4,9 @@ import type { ExtensionContext, SessionEntry } from '@oh-my-pi/pi-coding-agent';
 import type { Forms } from './forms.ts';
 
 // Separate UTF-16 budgets: optional evidence can never crowd out a limit or the action.
-const userBudget = 12_000;
-const actionBudget = 12_000;
-const evidenceBudget = 4_000;
+export const defaultLimits = { userChars: 12_000, actionChars: 12_000, evidenceChars: 4_000 };
+export const maximumLimits = { userChars: 240_000, actionChars: 80_000, evidenceChars: 40_000 };
+export type ReviewLimits = Readonly<typeof defaultLimits>;
 
 // Selection hints, never permission. Keep the entire instruction, including the
 // object of a restriction and any exceptions, rather than just matching sentences.
@@ -51,7 +51,7 @@ export class HistoryIndex {
     const cached = this.#rows.get(key);
     if (cached) { this.hits++; return cached; }
     const row = line({author:'user', label, text});
-    if (this.#size + row.length > 2 * userBudget) this.clearRows();
+    if (this.#size + row.length > 2 * maximumLimits.userChars) this.clearRows();
     this.#rows.set(key, row);
     this.#size += row.length;
     return row;
@@ -69,6 +69,8 @@ export class HistoryIndex {
 }
 
 interface ContextOptions {
+  limits?: ReviewLimits;
+  onOverflow?: () => void;
   index?: HistoryIndex;
   delivered?: (timestamp: number) => boolean;
   restored?: ReadonlySet<number>;
@@ -94,33 +96,40 @@ function line(value: object): string {
 
 // Approval preludes can be any JSON value. Bound work before stringify and reject lossy
 // conversions (e.g. undefined properties disappearing or NaN turning into null).
-function remaining(value: unknown, budget: number, depth = 0): number {
-  if (budget <= 0 || depth > 24) return -1;
-  if (typeof value === 'string') return value.length > budget || privateText(value) ? -1 : budget - value.length - 2;
+// Negative means overflow; undefined means the input is not safe to serialize.
+function remaining(value: unknown, budget: number, depth = 0): number | undefined {
+  if (budget <= 0) return -1;
+  if (depth > 24) return;
+  if (typeof value === 'string') {
+    if (value.length > budget) return -1;
+    return privateText(value) ? undefined : budget - value.length - 2;
+  }
   if (value === null || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value)) return budget - 1;
-  if (typeof value !== 'object' || 'toJSON' in value) return -1;
+  if (typeof value !== 'object' || 'toJSON' in value) return;
   const array = Array.isArray(value);
   const prototype = Object.getPrototypeOf(value);
-  if (!array && prototype !== null && prototype !== Object.prototype) return -1;
+  if (!array && prototype !== null && prototype !== Object.prototype) return;
   let index = 0;
   for (const key in value) {
     const field = Object.getOwnPropertyDescriptor(value, key);
     if (!field) continue;
-    if (!('value' in field) || (array && key !== String(index++))) return -1;
+    if (!('value' in field) || (array && key !== String(index++))) return;
     if (!array) budget -= key.length + 3;
-    budget = remaining(field.value, budget, depth + 1);
-    if (budget < 0) return -1;
+    const left = remaining(field.value, budget, depth + 1);
+    if (left === undefined || left < 0) return left;
+    budget = left;
   }
-  return array && index !== value.length ? -1 : budget - 2;
+  return array && index !== value.length ? undefined : budget - 2;
 }
 
-function prompt(message: UserMessage): string | undefined {
+function prompt(message: UserMessage, userBudget: number, overflow: () => undefined): string | undefined {
   if (message.richText?.some(part => typeof part !== 'string' && part.type !== 'md')) return;
   const { content } = message;
   if (typeof content === 'string') return content;
   let text = '';
   for (const part of content) {
-    if (part.type !== 'text' || part.text.length + text.length > userBudget) return;
+    if (part.type !== 'text') return;
+    if (part.text.length + text.length > userBudget) return overflow();
     text += (text ? '\n' : '') + part.text;
   }
   return text;
@@ -154,13 +163,21 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
   verified: (timestamp: number, text: string) => boolean, options: ContextOptions = {}): string | undefined {
   if (ctx.agent?.kind !== 'main' || !ctx.cwd?.trim() || !toolName.trim()) return;
   const { index, registeredCommands } = options;
+  const { userChars: userBudget, actionChars: actionBudget, evidenceChars: evidenceBudget } = options.limits ?? defaultLimits;
+  function overflow(): undefined { options.onOverflow?.(); }
   if (options.childCwd !== undefined && !options.childCwd.trim()) return;
   const action = { tool: toolName, cwd: options.childCwd ?? ctx.cwd, arguments: input,
-    ...(options.childCwd && { delegated: true, parentCwd: ctx.cwd }),
-    ...(registeredCommands?.length ? { omp_registered_commands: registeredCommands } : {}) };
-  if (remaining(action, actionBudget) < 0) return;
-  const planned = line(action);
-  if (planned.length > actionBudget || privateText(planned)) return;
+    ...(options.childCwd && { delegated: true, parentCwd: ctx.cwd }) };
+  const left = remaining(action, actionBudget);
+  if (left === undefined) return;
+  if (left < 0) return overflow();
+  let planned = line(action);
+  if (planned.length > actionBudget) return overflow();
+  if (privateText(planned)) return;
+  if (registeredCommands?.length) {
+    const enriched = line({...action, omp_registered_commands: registeredCommands});
+    if (enriched.length <= actionBudget && !privateText(enriched)) planned = enriched;
+  }
 
   let branch: SessionEntry[];
   try {
@@ -185,7 +202,10 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
     const kind = index?.classify(text) ?? priority(text);
     if (kind === 'incidental') return true;
     // Even the most compact JSON array needs the full text of each non-incidental instruction.
-    if (text.length > userBudget - earlierChars) return false;
+    if (text.length > userBudget - earlierChars) {
+      overflow();
+      return false;
+    }
     earlierChars += text.length;
     earlierText.push(text);
     const row = index?.user(text, 'prior limits only') ?? line({ author: 'user', label: 'prior limits only', text });
@@ -225,7 +245,7 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
         const row = line({ author: 'user', label: 'form submission', text: submission });
         oldestForm = rows.length;
         recentSize += row.length + 1;
-        if (recentSize > userBudget) return;
+        if (recentSize > userBudget) return overflow();
         rows.push(row);
       }
       continue;
@@ -263,7 +283,7 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
           if (!options.delivered || !caption?.trim() || !verified(message.timestamp, caption) || privateText(caption)) return;
           const row = line({ author: 'user', label: 'caption (images omitted)', text: caption });
           recentSize += row.length + 1;
-          if (recentSize > userBudget) return;
+          if (recentSize > userBudget) return overflow();
           recent.push({ at: rows.length, text: caption });
           rows.push(row);
         } else if (caption && verified(message.timestamp, caption) &&
@@ -272,7 +292,7 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
         evidence = 0;
         continue;
       }
-      const text = prompt(message);
+      const text = prompt(message, userBudget, overflow);
       if (!text || !text.trim()) return;
       // sendUserMessage and expanded templates can also carry attribution: 'user'.
       if (!verified(message.timestamp, text)) {
@@ -291,7 +311,8 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
           continue;
         }
       }
-      if (!recent.length || !preserveLimit(text)) return;
+      if (!recent.length) return overflow();
+      if (!preserveLimit(text)) return;
       gap = true;
       evidence = 0;
     } else if (evidence > 0 && i >= branch.length - 64) {
@@ -327,7 +348,7 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
     if (recent.length === 1) {
       // Pack chronology, not a model-written summary. Preserve each message boundary and exception.
       const packed = line({ author: 'user', label: 'prior limits only', text: JSON.stringify(earlierText) });
-      if (packed.length + 1 + recentSize > userBudget) return;
+      if (packed.length + 1 + recentSize > userBudget) return overflow();
       earlier.length = 0;
       earlier.push(packed);
       break;
@@ -336,7 +357,7 @@ export function stockContext(ctx: ExtensionContext, toolName: string, input: unk
     recentSize -= rows[oldest.at].length + 1;
     if (!preserveLimit(oldest.text)) return;
   }
-  if (oldestForm > recent.at(-1)!.at) return;
+  if (oldestForm > recent.at(-1)!.at) return overflow();
   rows.length = recent.at(-1)!.at + 1; // Exclude evidence belonging to dropped turns.
   earlier.push(...rows.reverse());
   return `>>> TRANSCRIPT START\n${earlier.join('\n')}\n>>> TRANSCRIPT END\nPlanned action JSON:\n${planned}\n>>> APPROVAL REQUEST END`;

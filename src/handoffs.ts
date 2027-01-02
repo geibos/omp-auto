@@ -1,4 +1,4 @@
-type Cause = 'context' | 'no-request' | 'policy' | 'host' | 'masked' | 'model-ask' | 'timeout' | 'failure' | 'invalid' | 'stale' | 'disputed';
+type Cause = 'context' | 'overflow' | 'no-request' | 'policy' | 'host' | 'masked' | 'model-ask' | 'timeout' | 'failure' | 'invalid' | 'stale' | 'disputed';
 type Gate = 'broker' | 'final';
 type Notice = { gate: Gate; cause: Cause; routes: readonly string[]; elapsedMs: number };
 

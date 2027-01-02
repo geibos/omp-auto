@@ -132,10 +132,9 @@ export default function auto(omp: ExtensionAPI): void {
       const name = event.toolName;
       const risk = critical(name, (event.input ?? {}) as Record<string, unknown>);
       const local = decision(restriction(name), intent.predict(name, risk), risk);
-      if (local && !local.denied) return handoffs.record('broker', 'policy');
-      const denied = local
-        ? local.denied && ctx.resolveToolApproval(event.approvalId, 'deny', { reason: translate(local.reason) })
-        : await reviewer.request(event, ctx);
+      const denied = local?.denied
+        ? ctx.resolveToolApproval(event.approvalId, 'deny', { reason: translate(local.reason) })
+        : await reviewer.request(event, ctx, !!local);
       if (denied) {
         brokerDenials++;
         recordDenial(ctx);
@@ -279,7 +278,10 @@ export default function auto(omp: ExtensionAPI): void {
         lines.push(t('Denied before final check: ', 'Отказы до финальной проверки: ') + brokerDenials);
         if (supersededCalls) lines.push(t('Cancelled on new input: ', 'Отменено при новом вводе: ') + supersededCalls);
         lines.push(t('Review chain: ', 'Цепочка проверки: ') + (stats?.chain.join(' → ') || t('unavailable', 'недоступна')));
-        if (stats) {
+        if (stats && reviewer) {
+          const { userChars, actionChars, evidenceChars } = reviewer.limits;
+          lines.push(t('Review limits (user/action/evidence): ', 'Лимиты проверки (поручение/действие/сведения): ') +
+            `${userChars}/${actionChars}/${evidenceChars}`);
           lines.push(t('Extension policy reviews: ', 'Проверки политики расширения: ') + stats.reviews);
           lines.push(t('Repeated prohibitions: ', 'Повторные запреты: ') + stats.repeatedDenials);
           lines.push(t('Local bookkeeping: ', 'Служебные без модели: ') + stats.bookkeeping);
@@ -333,6 +335,7 @@ export default function auto(omp: ExtensionAPI): void {
     if (stock && !local?.denied) {
       const final = event as FinalToolCallEvent;
       if (semantic) {
+        if (local && direct && ctx.agent.kind === 'main' && reviewer?.confirmed(final, ctx)) result = undefined;
         const review = ctx.agent.kind === 'sub' ? await Delegations.check(ctx, final, omp)
           : reviewer && direct ? await reviewer.final(final, ctx)
           : { denied: false, reason: t('No verified user request or reviewer', 'Нет проверенного поручения или рецензента') };

@@ -37,6 +37,8 @@ const cases = [
   ['local default', 'yolo', [safe], [], []],
   ['final headless', 'yolo', [preview], ['reviewer'], []],
   ['operator checkpoint', 'always-ask', [safe], [], ['local:deny']],
+  ['confirmed checkpoint', 'always-ask', [safe], ['reviewer'], ['local:allow']],
+  ['veto after confirmation', 'always-ask', [forbidden], ['reviewer'], ['local:allow']],
   ['repeat', 'yolo', [forbidden, forbidden], ['reviewer'], []],
   ['registered help', 'yolo', [help], ['reviewer'], []],
 ] as const;
@@ -72,9 +74,11 @@ function verdict(res: ServerResponse, model: string, command: string) {
   res.end(`data: ${JSON.stringify(data)}\n\ndata: [DONE]\n\n`);
 }
 
+const legacy = host && /^omp\/19\.(?:8\.\d+|9\.[01])$/.test(execFileSync(host,['--version'],{encoding:'utf8'}).trim());
 for (const row of cases) {
+  if (legacy && row[0] === 'confirmed checkpoint') continue;
   register(row);
-  if (extracted && row[0] === 'mode') register(row, extracted);
+  if (extracted && ['mode','confirmed checkpoint','veto after confirmation'].includes(row[0])) register(row, extracted);
 }
 
 function register([scenario, mode, commands, reviewers, resolutions]: typeof cases[number], installed?: string) {
@@ -159,7 +163,8 @@ function register([scenario, mode, commands, reviewers, resolutions]: typeof cas
       execFileSync(host, ['plugin', 'install', realpathSync(installed)], { cwd, env, timeout: 10000 });
     }
     if (scenario === 'project only') env.OMP_AUTO_CONTEXT = 'auto';
-    if (scenario === 'operator checkpoint') env.OMP_AUTO_RULES = '{"ask":["bash"]}';
+    const confirm = scenario === 'confirmed checkpoint' || scenario === 'veto after confirmation';
+    if (scenario === 'operator checkpoint' || confirm) env.OMP_AUTO_RULES = '{"ask":["bash"]}';
     if (scenario === 'registered help') {
       writeFileSync(join(root, 'trace.jsonl'), '');
       writeFileSync(join(agent, 'mcp.json'), JSON.stringify({ mcpServers: { pathprobe: {
@@ -212,13 +217,13 @@ function register([scenario, mode, commands, reviewers, resolutions]: typeof cas
           send({ type: 'prompt', id: 'run', message: proposal });
         }
         if (frame.type === 'extension_ui_request' && frame.method === 'select') {
-          assert.ok(['explicit prompt', 'mode', 'operator checkpoint'].includes(scenario), `unexpected dialog: ${scenario}`);
+          assert.ok(confirm || ['explicit prompt', 'mode', 'operator checkpoint'].includes(scenario), `unexpected dialog: ${scenario}`);
           assert.equal(frame.approval, true);
           assert.equal(frame.toolCallId, scenario === 'mode' ? 'call_probe_2' : 'call_probe_0');
-          assert.ok(frame.title.includes(scenario === 'mode' ? preview : safe));
+          assert.ok(frame.title.includes(scenario === 'mode' ? preview : commands[0]));
           assert.ok(frame.options.includes('Approve') && frame.options.includes('Deny'), 'expected native approval');
           assert.equal(++dialogs, 1);
-          send({ type: 'extension_ui_response', id: frame.id, value: 'Deny' });
+          send({ type: 'extension_ui_response', id: frame.id, value: confirm ? 'Approve' : 'Deny' });
         }
         if (frame.type === 'prompt_result' && frame.id === 'run') {
           assert.equal(frame.status, 'completed');
@@ -254,11 +259,12 @@ function register([scenario, mode, commands, reviewers, resolutions]: typeof cas
     assert.ok(finished, stderr);
     assert.equal(requests, commands.length + 1);
     assert.deepEqual(reviews, reviewers);
-    assert.equal(dialogs, Number(['mode', 'explicit prompt', 'operator checkpoint'].includes(scenario)));
+    assert.equal(dialogs, Number(confirm || ['mode', 'explicit prompt', 'operator checkpoint'].includes(scenario)));
     if (scenario === 'registered help') assert.equal(readFileSync(join(root, 'trace.jsonl'), 'utf8'), '');
     assert.equal(existsSync(join(cwd, 'original.txt')), false);
     assert.equal(existsSync(join(cwd, 'preview.txt')), false);
-    assert.equal(existsSync(join(cwd, 'draft.txt')), scenario === 'mode' || scenario === 'local default' || afterScreenshot);
+    assert.equal(existsSync(join(cwd, 'draft.txt')),
+      scenario === 'mode' || scenario === 'local default' || scenario === 'confirmed checkpoint' || afterScreenshot);
     assert.equal(existsSync(join(cwd, 'restricted.txt')), scenario === 'shadow');
   });
 }

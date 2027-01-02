@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { AssistantMessage, Effort, UserMessage } from '@oh-my-pi/pi-ai';
 import type { ExtensionContext } from '@oh-my-pi/pi-coding-agent';
-import { InvalidReviewReply, ReviewChain } from './review-chain.ts';
+import { InvalidReviewReply, ReviewChain, ReviewOverflow } from './review-chain.ts';
+import { defaultLimits, maximumLimits, type ReviewLimits } from './stock-context.ts';
 
 type Model = NonNullable<ExtensionContext['model']>;
 const invalid = new Error('Invalid operator review configuration');
@@ -59,6 +60,7 @@ export const maxReviewMs = 25_000;
 
 /** A partial or ambiguous completion may contain a veto. Never ask another model to replace it. */
 export function reviewText(result: AssistantMessage, model: Pick<Model, 'provider' | 'id'>): string {
+  if (result.stopReason === 'error' && result.errorRequiresCompaction) throw new ReviewOverflow();
   if ((result.stopReason === 'error' || result.stopReason === 'aborted') && !result.content.length) {
     throw new Error('Reviewer unavailable');
   }
@@ -81,6 +83,23 @@ function messages(context: string, split: boolean): UserMessage[] {
   if (at < 0) return [{role:'user', content:context, timestamp}];
   return [{role:'user', content:context.slice(0,at+1), timestamp},
     {role:'user', content:context.slice(at+1), timestamp}];
+}
+
+function reviewLimits(config: unknown, routes: Map<string, { model: Model }>): ReviewLimits {
+  // One decision, one transcript: a smaller fallback must see the same restrictions.
+  let window = 100_000;
+  let unknown = !routes.size;
+  for (const { model } of routes.values()) {
+    if (model.contextWindow == null || !Number.isSafeInteger(model.contextWindow) || model.contextWindow <= 0) unknown = true;
+    else window = Math.min(window, model.contextWindow);
+  }
+  function limit(key: keyof ReviewLimits): number {
+    const value = setting(config, `ompAuto.context.${key}`);
+    const n = value === undefined ? defaultLimits[key] : value;
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n <= 0 || n > maximumLimits[key]) throw invalid;
+    return Math.floor((unknown ? Math.min(n, defaultLimits[key]) : n) * window / 100_000);
+  }
+  return { userChars: limit('userChars'), actionChars: limit('actionChars'), evidenceChars: limit('evidenceChars') };
 }
 
 export function createStockChain(ctx: ExtensionContext, config: unknown) {
@@ -146,5 +165,5 @@ export function createStockChain(ctx: ExtensionContext, config: unknown) {
     }
     return reviewText(result, model);
   });
-  return { chain, timeoutMs: Math.min(timeout ?? 15000, maxReviewMs), usage };
+  return { chain, timeoutMs: Math.min(timeout ?? 15000, maxReviewMs), usage, limits: reviewLimits(config, routes) };
 }

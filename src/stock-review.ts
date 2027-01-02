@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { ExtensionAPI, ExtensionContext, FinalToolCallEvent, ToolApprovalRequestedEvent, ToolApprovalResolvedEvent } from '@oh-my-pi/pi-coding-agent';
 import type { ReviewChain } from './review-chain.ts';
-import { HistoryIndex, mayRestrictBookkeeping, stockContext } from './stock-context.ts';
+import { defaultLimits, HistoryIndex, mayRestrictBookkeeping, type ReviewLimits, stockContext } from './stock-context.ts';
 import type { Handoffs } from './handoffs.ts';
 import { Forms } from './forms.ts';
 import type { Continuity } from './continuity.ts';
@@ -53,6 +53,7 @@ interface Ticket {
   call: string;
   input: string;
   answered: boolean;
+  manual?: boolean;
   workspaceReads?: boolean;
   signal: AbortSignal;
 }
@@ -96,6 +97,8 @@ export class StockReview {
   readonly #timeout: number;
   readonly #pending = new Map<string, Ticket>();
   readonly #dispatch = new Map<string, Ticket>();
+  readonly #legacy: boolean;
+  readonly limits: ReviewLimits;
   readonly #direct = new Map<number, string>();
   #turn = new AbortController();
   #observing = false;
@@ -117,7 +120,9 @@ export class StockReview {
   #repeats = 0;
 
   constructor(config: { chain: ReviewChain; timeoutMs: number; usage?: { metered: number; cacheRead: number };
-    nativeTodo?: typeof nativeTodo }, registry?: Registry, handoffs?: Handoffs) {
+    nativeTodo?: typeof nativeTodo; limits?: ReviewLimits }, registry?: Registry, handoffs?: Handoffs) {
+    this.#legacy = /^19\.(?:8\.\d+|9\.[01])$/.test(registry?.pi?.VERSION ?? '');
+    this.limits = config.limits ?? defaultLimits;
     this.#nativeTodo = config.nativeTodo ?? nativeTodo;
     this.#usage = config.usage;
     this.#handoffs = handoffs;
@@ -168,6 +173,7 @@ export class StockReview {
       task && !this.#constrained && this.#direct.size === 1);
     if (result.outcome === 'ask' && !signal.aborted) {
       const cause = result.source === 'model' ? (result.disputed ? 'disputed' : 'model-ask')
+        : 'overflow' in result && result.overflow ? 'overflow'
         : result.source === 'failure' && result.model ? 'invalid' : result.source;
       this.#handoffs?.record(gate, cause, routes, start);
     }
@@ -238,12 +244,14 @@ export class StockReview {
   #prepare(event: Call, ctx: ExtensionContext, parent?: ExtensionContext) {
     if (event.masked !== false || this.#continuity?.untrusted) return;
     const registeredCommands = registeredHelp(parent ? undefined : this.#registry, event.toolName, event.input);
+    let overflow = false;
     const context = stockContext(parent ?? ctx, event.toolName, event.input, this.#verified, {
+      limits: this.limits, onOverflow: () => { overflow = true; },
       index: this.#index, registeredCommands, delivered: time => this.#direct.has(time), forms: this.#forms,
       childCwd: parent ? ctx.cwd : undefined,
       restored: this.#restored,
     });
-    if (!context) return;
+    if (!context) return overflow ? 'overflow' as const : undefined;
     if (!parent) this.checkpoint(ctx);
     const turn = this.#turn.signal;
     const signal = 'signal' in event && event.signal ? AbortSignal.any([turn, event.signal]) : turn;
@@ -258,12 +266,12 @@ export class StockReview {
   }
 
   /** True only when the broker accepted this reviewer's denial. */
-  async request(event: ToolApprovalRequestedEvent, ctx: ExtensionContext): Promise<boolean> {
+  async request(event: ToolApprovalRequestedEvent, ctx: ExtensionContext, manual = false): Promise<boolean> {
     if (!ctx.hasUI || !event.answerable || event.source !== 'mode' || event.masked !== false || event.safetyChecks ||
       event.signal?.aborted || event.sessionId !== ctx.sessionManager.getSessionId() || ctx.hasPendingMessages()) return false;
     const prepared = this.#prepare(event, ctx);
-    if (!prepared) {
-      this.#handoffs?.record('broker', 'context');
+    if (!prepared || prepared === 'overflow') {
+      this.#handoffs?.record('broker', prepared ?? 'context');
       return false;
     }
     const { context, ticket, registeredCommands } = prepared;
@@ -274,11 +282,17 @@ export class StockReview {
       if (accepted) this.#repeats++;
       return accepted;
     }
+    const key = this.#legacy ? ticket.call : id;
     this.#pending.set(id, ticket);
     event.signal?.addEventListener('abort', () => {
       this.#pending.delete(id);
-      if (this.#dispatch.get(ticket.call) === ticket) this.#dispatch.delete(ticket.call);
+      if (this.#dispatch.get(key) === ticket) this.#dispatch.delete(key);
     }, { once: true });
+    if (manual) {
+      ticket.manual = true;
+      this.#handoffs?.record('broker', 'policy');
+      return false;
+    }
     try {
       const result = await this.#judge(context, signal, 'broker', event.toolName === 'task');
       if (signal.aborted || this.#pending.get(id) !== ticket || ctx.hasPendingMessages() || !sameCall(ticket, event, ctx)) {
@@ -305,31 +319,55 @@ export class StockReview {
     this.#pending.delete(event.approvalId);
     if (!ticket || ticket.signal.aborted || !event.approved || ticket.session !== event.sessionId || ticket.session !== ctx.sessionManager.getSessionId() ||
         ticket.tool !== event.toolName || ticket.call !== event.toolCallId || (event.by === 'extension' && !ticket.answered)) return;
+    if (ticket.manual && event.by !== 'local') return;
     if (event.by !== 'extension') ticket.workspaceReads = false;
-    // The final event lacks approvalId. Never use a provider's call ID alone as evidence of consent.
-    if (this.#dispatch.has(ticket.call)) this.#dispatch.delete(ticket.call);
-    else this.#dispatch.set(ticket.call, ticket);
+    const key = this.#legacy ? ticket.call : event.approvalId;
+    if (this.#legacy && this.#dispatch.has(key)) this.#dispatch.delete(key);
+    else {
+      // A preceding extension may veto before our final hook runs. Eviction forces fresh review.
+      if (this.#dispatch.size >= 64) this.#dispatch.delete(this.#dispatch.keys().next().value!);
+      this.#dispatch.set(key, ticket);
+    }
   }
 
   finish(call: string): void {
-    this.#dispatch.delete(call);
+    // Modern completion events only identify the provider call, which other pending approvals can share.
+    if (this.#legacy) this.#dispatch.delete(call);
     this.#updating.delete(call);
   }
 
+  #key(event: FinalToolCallEvent): string | undefined {
+    const id = (event as FinalToolCallEvent & {approvalId?: string}).approvalId;
+    return this.#legacy ? (id === undefined ? event.toolCallId : undefined) : id;
+  }
+
+  // A local rule required a person. Their answer satisfies only that rule, not the independent model check.
+  confirmed(event: FinalToolCallEvent, ctx: ExtensionContext): boolean {
+    if (this.#legacy) return false;
+    const key = this.#key(event);
+    const ticket = key && this.#dispatch.get(key);
+    return !!ticket && ticket.manual === true && sameCall(ticket, event, ctx);
+  }
+
   async final(event: FinalToolCallEvent, ctx: ExtensionContext, parent?: ExtensionContext): Promise<{ denied: boolean; reason: string } | undefined> {
-    const ticket = parent ? undefined : this.#dispatch.get(event.toolCallId);
-    if (!parent) this.#dispatch.delete(event.toolCallId);
+    const key = this.#key(event);
+    const ticket = parent || !key ? undefined : this.#dispatch.get(key);
+    if (!parent && key) this.#dispatch.delete(key);
     const stale = { denied: true, reason: 'Review expired. Check the current request.' };
     if (ctx.hasPendingMessages()) return stale;
     // TodoTool waits for previous calls only after final review. The saved list may still be empty.
     if (!parent && event.toolName === 'todo' && event.input.op !== 'view') this.#updating.add(event.toolCallId);
-    if (ticket && sameCall(ticket, event, ctx)) {
+    if (ticket && !ticket.manual && sameCall(ticket, event, ctx)) {
+      if (this.#prohibitions.size && this.#repeat(ticket, registeredHelp(this.#registry,event.toolName,event.input))) {
+        this.#repeats++;
+        return { denied: true, reason: repeated };
+      }
       if (ticket.workspaceReads && event.toolName === 'task') this.#readScopes.add(ticket.call);
       return;
     }
     const prepared = this.#prepare(event, ctx, parent);
-    if (!prepared) {
-      if (!parent) this.#handoffs?.record('final', event.masked ? 'masked' : 'context');
+    if (!prepared || prepared === 'overflow') {
+      if (!parent || prepared === 'overflow') this.#handoffs?.record('final', event.masked ? 'masked' : prepared ?? 'context');
       return { denied: false, reason: 'No reliable review context. Confirm this action.' };
     }
     const { context, ticket: ticketAtStart, registeredCommands } = prepared;
@@ -363,7 +401,7 @@ export class StockReview {
   observe(event: FinalToolCallEvent, ctx: ExtensionContext, record: (result: Outcome) => void): void {
     if (this.#observing) return record('busy');
     const prepared = this.#prepare(event, ctx);
-    if (!prepared) return record('failure');
+    if (!prepared || prepared === 'overflow') return record('failure');
     const { context } = prepared;
     this.#observing = true;
     const { signal } = this.#turn;

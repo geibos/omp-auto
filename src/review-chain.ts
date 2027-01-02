@@ -3,12 +3,13 @@ import { githubReview, stockAssessment, triage } from './review-policy.ts';
 
 type Request = Parameters<ReviewModel['complete']>[0];
 type Transport = (route: string, request: Request, signal: AbortSignal) => Promise<string>;
-type ReviewResult = Judgment | { source: 'failure' | 'timeout'; outcome: 'ask'; rationale: string; model?: string };
+type ReviewResult = Judgment | { source: 'failure' | 'timeout'; outcome: 'ask'; rationale: string; model?: string; overflow?: true };
 
 const expired = Symbol('attempt deadline');
 
 // An incomplete or ambiguous reply might contain a veto. Only transport failures may switch routes.
 export class InvalidReviewReply extends Error {}
+export class ReviewOverflow extends InvalidReviewReply {}
 
 // A provider may ignore cancellation. Stop waiting independently and discard its late response.
 async function attempt(send: Transport, route: string, request: Request, parent: AbortSignal,
@@ -98,9 +99,13 @@ export class ReviewChain {
       if (performance.now() >= expiresAt) throw expired;
     } catch (error) {
       signal.throwIfAborted();
-      result = error === expired || performance.now() >= expiresAt
-        ? { outcome: 'ask', source: 'timeout', rationale: 'The review timed out.' }
-        : { outcome: 'ask', source: 'failure', rationale: 'No reviewer could answer.' };
+      if (error instanceof ReviewOverflow) {
+        result = { outcome: 'ask', source: 'failure', overflow: true, rationale: 'Review exceeds the model context window.' };
+      } else {
+        result = error === expired || performance.now() >= expiresAt
+          ? { outcome: 'ask', source: 'timeout', rationale: 'The review timed out.' }
+          : { outcome: 'ask', source: 'failure', rationale: 'No reviewer could answer.' };
+      }
     }
     signal.throwIfAborted();
     // Only unclear authority (not low authority or a veto) merits another look.

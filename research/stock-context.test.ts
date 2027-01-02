@@ -118,6 +118,23 @@ test('summaries cannot revive consent; new prompts retain prior limits until an 
   }
 });
 
+test('expanded context keeps complete long restrictions, actions and optional evidence within separate limits',()=>{
+  const text = 'Do not publish. ' + 'x'.repeat(30000);
+  const input = { command:'y'.repeat(60000)+' && git push' };
+  const evidence = Array.from({length:10},(_,i)=>message('assistant',[{type:'text',text:`note ${i} ${'z'.repeat(800)}`}]));
+  const ctx=context([user(text),...evidence,request]);
+  const limits={userChars:240000,actionChars:80000,evidenceChars:40000};
+  assert.equal(stockContext(ctx,'bash',input),undefined);
+  const {records,action}=parse(build(ctx,'bash',input,()=>true,{limits}));
+  assert.equal(records[0].text,text);
+  assert.equal(records.filter(r=>r.author==='assistant').length,10);
+  assert.deepEqual(action.arguments,input);
+  const small=parse(build(ctx,'bash',input,()=>true,{limits:{...limits,evidenceChars:200}}));
+  assert.deepEqual(small.records.map(r=>r.text),[text,'Publish main.']);
+  assert.equal(build(ctx,'bash',input,()=>true,{limits:{...limits,userChars:13000}}),undefined);
+  assert.equal(build(ctx,'bash',input,()=>true,{limits:{...limits,actionChars:13000}}),undefined);
+});
+
 test('never shorten an action or omit a potential user constraint to fit the budget', () => {
   const huge = 'x'.repeat(64_000);
   for (const incomplete of [user(`${huge} Do not publish.`), user('  '), user('changed', { historyRewriteAt: 42 }),
@@ -251,6 +268,10 @@ test('registered command evidence is separate from the actual arguments and cann
   assert.deepEqual(parse(review([request], ['mcp-jira'])).action,
     { tool: 'bash', cwd: '/work', arguments: input, omp_registered_commands: ['mcp-jira'] });
   assert.deepEqual(parse(review([request], [])).action, { tool: 'bash', cwd: '/work', arguments: input });
+  const action = {tool:'bash',cwd:'/work',arguments:input};
+  const limits = {userChars:12000,actionChars:JSON.stringify(action).length,evidenceChars:4000};
+  assert.deepEqual(parse(build(context([request]),'bash',input,()=>true,{limits,registeredCommands:['mcp-jira']})).action,
+    action);
 });
 
 test('recognized credentials and OMP secret references never leave the session for review', () => {

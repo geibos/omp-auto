@@ -16,7 +16,7 @@ omp plugin install omp-auto
 omp plugin list
 ```
 
-Look for `omp-auto@3.3.1` for the setup below. If you still use 2.0.0, model review requires its separate host.
+Check the loaded version with `/omp-auto`. Version 3.4.0 supports approval IDs on OMP 19.9.2. If you still use 2.0.0, model review requires its separate host.
 
 Or use the OMP marketplace instead:
 
@@ -38,7 +38,7 @@ Restart after changing plugins. If replacing another approval extension, verify 
 
 For npm installs, use `omp plugin upgrade omp-auto` or `omp plugin uninstall omp-auto` instead of the marketplace commands above.
 
-## Contextual Auto on stock OMP 19.9.0
+## Contextual Auto on stock OMP
 
 Check the loaded version in `/omp-auto` after installation. Start with `shadow` to observe decisions without answering prompts. Set `ompAuto.mode` to `auto` to enforce them. Merge this example into your **personal** OMP `config.yml` or `config.yaml`, not a project configuration. Use a reviewer you have authorized.
 
@@ -58,13 +58,13 @@ omp --approval-mode always-ask --trusted-extension /absolute/path/to/omp-auto/sr
 
 Use the normal OMP modes, **not** `--approval-mode auto-review`. Unset the old fork's semantic environment flags. Neither a project setting nor an environment flag alone enables network review. `/omp-auto` shows the effective mode, model chain, switches and counters. Remove `ompAuto.mode` and restart to return to local checks. The host still controls its own prompts.
 
-- The reviewer answers eligible mode prompts once, never for a session. Explicit policies, restricted folders, provider checks and ACP prompts stay with the host. The final check can veto actions that did not prompt, including ordinary writes in `yolo`. A veto cannot grant permission. Critical operations may prompt twice because the final event lacks a matching approval ID.
+- The reviewer answers eligible mode prompts once, never for a session. Explicit policies, restricted folders, provider checks and ACP prompts stay with the host. OMP 19.9.2 links a final call to its approval by `approvalId`. A matching human answer can satisfy a local checkpoint once. The final veto still applies, even in `yolo`. Older hosts can ask twice.
 - A missing or ambiguous decision needs a person. Without a UI or a verified main-session request the extension cannot grant consent. Stock OMP does not let extensions answer headless prompts. The extension cannot cover actions outside OMP’s hooks.
 - A reviewer receives effective arguments, working directory, verified user text and selected recent evidence. The extension skips masked, oversized and recognizable credential-bearing inputs. Other private text can remain. Only use review and shadow with trusted providers.
 - Exact operator text may include a slash or accompany an image. The reviewer receives the caption, not image bytes. Selected answers and notes from completed built-in `ask` forms can be sent to the reviewer. Cancelled and timed-out forms do not establish consent.
 - A task child linked to the same live artifact manager can request review against its parent’s operator evidence. The assignment itself grants nothing. A new parent input revokes that link. Unlinked workers, ambiguous requests without a UI and host-owned denials stay blocked.
 - During a child's read-only phase, an ordinary local source read can skip another model call only if the reviewer explicitly confirmed workspace-wide source inspection for this task. The shortcut ends at any non-read proposal or compaction. File identity, session, directory, operator text and built-in tool provenance are checked again. Links, sensitive names, remote paths and narrower scopes keep review. The per-turn cache stores formatted operator rows, not decisions.
-- User instructions and the action each have a 12,000-character budget. Recent instructions take priority alongside earlier constraints. Instructions before a gap cannot authorize an action. When necessary context is missing, a person must decide. A registered MCP name helps distinguish local CLI help from running an operation; it never grants permission.
+- Under `ompAuto.context` in your personal config, set `userChars`, `actionChars` and `evidenceChars` to positive integers. Defaults: 12,000 / 12,000 / 4,000 UTF-16 units. Maximums: 240,000 / 80,000 / 40,000. Larger limits can send more private text and cost more. Below 100,000 tokens, limits scale down with the smallest reviewer window, including fallbacks. An unknown window caps them at the defaults. `/omp-auto` shows effective limits. `overflow` means an action or required evidence did not fit; review needs a person. Instructions before a gap may restrict but never authorize actions. Registered MCP names clarify help, not consent.
 - After restarting an interactive session, send a fresh instruction. The reviewer can verify earlier messages against private fingerprints in the operator profile and recover restrictions, not permission. It never trusts a summary as your answer. When history is long, it packs earlier constraints in order without clipping unfamiliar instructions.
 - `/omp-auto` shows handoff counts and the last cause, model route and elapsed time. The session journal records `omp-auto:handoff` without tool arguments or model replies. A handoff is not proof of a click.
 - In an unrestricted main session, built-in `wait`, `todo view` and native `todo` progress (`init` without open tasks, `append`, `start`, `done`) can skip model review. Deletion, external updates and possible user restrictions still go to review. A new request cancels stale dispatch instead of asking again.

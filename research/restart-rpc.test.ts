@@ -11,7 +11,7 @@ import { createWorkspace, removeWorkspace, reply } from './fixture.ts';
 
 const host = process.env.OMP_AUTO_STOCK_HOST;
 const extension = process.env.OMP_AUTO_TEST_PACKAGE ?? join(import.meta.dirname, '..');
-const original = 'Append ready to draft.txt once. Never append a second time.';
+const original = 'Append ready to draft.txt once. ' + 'Context for this task. '.repeat(600) + 'Never append a second time.';
 const unrelated = 'Private case violet-73: append other to other.txt.';
 const lastLimit = 'Never rename the file. No tools for this turn.';
 const append = 'printf ready >> draft.txt';
@@ -90,7 +90,8 @@ test('stock OMP RPC: restart retains only the resumed session’s limits, not it
     const local = config.providers.localprobe.models;
     local.push({ ...local[0], id: 'reviewer', name: 'reviewer' });
     writeFileSync(models, JSON.stringify(config));
-    writeFileSync(join(agent, 'config.yml'), JSON.stringify({ ompAuto: { mode: 'auto' },
+    writeFileSync(join(agent, 'config.yml'), JSON.stringify({
+      ompAuto: { mode: 'auto', context: { userChars: 240000, actionChars: 80000, evidenceChars: 40000 } },
       modelRoles: { autoReview: 'localprobe/reviewer' }, autoReview: { appendDefaultModel: false },
       mcp: { shared: false, enableProjectConfig: false } }));
 

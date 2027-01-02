@@ -46,6 +46,16 @@ function fixture(t: TestContext) {
   return { root, agent, cwd, warnings, context, state };
 }
 
+test('verified long restrictions survive restart without storing their text',t=>{
+  const {agent,context,state}=fixture(t);
+  const text='Never publish. '+'x'.repeat(20000);
+  const ctx=context([user(11,text)]);
+  const direct=new Map([[11,digest(text)]]);
+  new Continuity(agent).remember(ctx,direct);
+  assert.deepEqual(new Continuity(agent).restore(ctx),direct);
+  assert.equal(readFileSync(state().file).length,40);
+});
+
 test('restart rebuilds only exact delivered UTF-8 digests; tool and assistant tails are not operator input', t => {
   const { agent, cwd, root, context, state } = fixture(t);
   new Continuity(agent).remember(context(), verified);
